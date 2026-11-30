@@ -94,7 +94,10 @@ def crear_campana_invitacion(db, codigo: str = "", nombre: str = "",
     import re
     codigo = (codigo or "").strip().upper()
     nombre = (nombre or "").strip() or "Campana de invitacion"
-    codigo_postal = (codigo_postal or "").strip()
+    from core.services.codigo_postal import validar_codigo_postal_es
+    codigo_postal, cp_err = validar_codigo_postal_es(codigo_postal, obligatorio=False)
+    if cp_err:
+        return {'status': 'error', 'message': cp_err}
     try:
         max_usos_int = int(max_usos)
     except (TypeError, ValueError):

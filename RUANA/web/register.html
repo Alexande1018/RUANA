@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="/static/css/auth-premium.css">
     <link rel="stylesheet" href="/static/css/ruana-identity.css">
     <link rel="stylesheet" href="/static/css/ruana-legal.css">
+    <script src="/static/js/codigo-postal.js?v=20261130b" defer></script>
     <script src="/static/js/phone-countries.js" defer></script>
     <script src="/static/js/phone-input.js" defer></script>
     <script src="/static/js/ruana-atmosphere.js" defer></script>
@@ -840,11 +841,14 @@
                 <div class="form-group">
                     <label for="codigo-postal">Código Postal *</label>
                     <input 
-                        type="number" 
+                        type="text" 
                         class="register-input" 
                         id="codigo-postal" 
                         placeholder="Tu código postal"
-                        min="0"
+                        inputmode="numeric"
+                        autocomplete="postal-code"
+                        pattern="[0-9 ]{4,7}"
+                        maxlength="7"
                         required
                     >
                     <p class="oficios-hint" id="cp-ciudad-preview" style="display:none; margin-top:8px;"></p>
@@ -1341,21 +1345,36 @@
                 if (!cpInput || !preview) return;
                 let timer = null;
                 const update = async () => {
-                    const cp = (cpInput.value || '').trim();
-                    if (!cp || cp.length < 5) {
+                    const crudo = (cpInput.value || '').trim();
+                    const normalizado = (window.RuanaCodigoPostal && window.RuanaCodigoPostal.normalizar)
+                        ? window.RuanaCodigoPostal.normalizar(crudo)
+                        : crudo.replace(/\s+/g, '');
+                    if (!crudo || normalizado.length < 5) {
                         preview.style.display = 'none';
                         preview.textContent = '';
+                        preview.style.color = '';
                         return;
                     }
+                    const validar = window.RuanaCodigoPostal && window.RuanaCodigoPostal.validarEnServidor
+                        ? window.RuanaCodigoPostal.validarEnServidor
+                        : null;
+                    if (!validar) return;
                     try {
-                        const resp = await fetch('/api/territorio/resolver-cp?cp=' + encodeURIComponent(cp));
-                        const data = await resp.json();
-                        if (data && data.status === 'success' && data.resuelto && data.preview) {
+                        const data = await validar(crudo);
+                        if (!data.ok) {
+                            preview.textContent = data.message || 'Ese código postal no existe';
+                            preview.style.display = 'block';
+                            preview.style.color = '#b91c1c';
+                            return;
+                        }
+                        if (data.preview) {
                             preview.textContent = data.preview;
                             preview.style.display = 'block';
+                            preview.style.color = '';
                         } else {
                             preview.style.display = 'none';
                             preview.textContent = '';
+                            preview.style.color = '';
                         }
                     } catch (_) {
                         preview.style.display = 'none';
@@ -1483,7 +1502,7 @@
                 }
             }
 
-            handleSubmit(e) {
+            async handleSubmit(e) {
                 e.preventDefault();
 
                 // Validar todos los campos
@@ -1521,9 +1540,23 @@
                     return;
                 }
 
-                if (!/^\d+$/.test(codigoPostal)) {
-                    this.showError('El código postal debe contener solo números', 'codigo_postal');
+                const cpApi = window.RuanaCodigoPostal;
+                const formatoCp = cpApi && cpApi.validarFormato
+                    ? cpApi.validarFormato(codigoPostal)
+                    : { ok: /^\d{5}$/.test(codigoPostal.replace(/\s+/g, '')), cp: codigoPostal.replace(/\s+/g, ''), message: 'Ese código postal no existe' };
+                if (!formatoCp.ok) {
+                    this.showError(formatoCp.message || 'Ese código postal no existe', 'codigo_postal');
                     return;
+                }
+                if (cpApi && cpApi.validarEnServidor) {
+                    const remoto = await cpApi.validarEnServidor(codigoPostal);
+                    if (!remoto.ok) {
+                        this.showError(remoto.message || 'Ese código postal no existe', 'codigo_postal');
+                        return;
+                    }
+                    codigoPostal = remoto.cp;
+                } else {
+                    codigoPostal = formatoCp.cp;
                 }
 
                 if (!this.isValidEmail(email)) {

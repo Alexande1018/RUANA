@@ -595,14 +595,14 @@ test.describe('RUANA QA critica con video human-readable', () => {
       oficio: 'Electricidad',
       oficio_principal: 'Electricidad',
       especializacion: 'Aver\u00edas y reparaciones el\u00e9ctricas',
-      codigo_postal: '46040',
+      codigo_postal: '46020',
     });
     const respondedor = await registerAliado(request, {
       nombre: 'Aliado QA Responde Solicitud',
       oficio: 'Pintura y decoraci\u00f3n',
       oficio_principal: 'Pintura y decoraci\u00f3n',
       especializacion: 'Pintura interior y exterior',
-      codigo_postal: '46040',
+      codigo_postal: '46020',
     });
     const solicitanteSession = await aliadoLogin(request, solicitante.codigo);
     const respondedorSession = await aliadoLogin(request, respondedor.codigo);
@@ -659,14 +659,14 @@ test.describe('RUANA QA critica con video human-readable', () => {
         oficio: 'Fontaner\u00eda y fontaner\u00eda-gas',
         oficio_principal: 'Fontaner\u00eda y fontaner\u00eda-gas',
         especializacion: 'Reparaci\u00f3n de fugas y grifos',
-        codigo_postal: '41050',
+        codigo_postal: '41013',
       },
       {
         nombre: 'Profesional QA Negociacion',
         oficio: 'Electricidad',
         oficio_principal: 'Electricidad',
         especializacion: 'Aver\u00edas y reparaciones el\u00e9ctricas',
-        codigo_postal: '41051',
+        codigo_postal: '41014',
       }
     );
 
@@ -741,14 +741,14 @@ test.describe('RUANA QA critica con video human-readable', () => {
         oficio: 'Fontaner\u00eda y fontaner\u00eda-gas',
         oficio_principal: 'Fontaner\u00eda y fontaner\u00eda-gas',
         especializacion: 'Reparaci\u00f3n de fugas y grifos',
-        codigo_postal: '29060',
+        codigo_postal: '29012',
       },
       {
         nombre: 'Profesional QA Bloqueo',
         oficio: 'Electricidad',
         oficio_principal: 'Electricidad',
         especializacion: 'Aver\u00edas y reparaciones el\u00e9ctricas',
-        codigo_postal: '29061',
+        codigo_postal: '29013',
       }
     );
     await openAliadoPanel(page, flowBloqueo.profesionalSession, scenario, 'Ofertador');
@@ -769,14 +769,14 @@ test.describe('RUANA QA critica con video human-readable', () => {
         oficio: 'Carpinter\u00eda de madera e interior',
         oficio_principal: 'Carpinter\u00eda de madera e interior',
         especializacion: 'Muebles a medida b\u00e1sicos',
-        codigo_postal: '29062',
+        codigo_postal: '29014',
       },
       {
         nombre: 'Profesional QA No Trabajo',
         oficio: 'Pintura y decoraci\u00f3n',
         oficio_principal: 'Pintura y decoraci\u00f3n',
         especializacion: 'Pintura interior y exterior',
-        codigo_postal: '29063',
+        codigo_postal: '29015',
       }
     );
     await openAliadoPanel(page, flowNoTrabajo.solicitanteSession, scenario, 'Solicitante');
@@ -977,7 +977,7 @@ test.describe('RUANA QA critica con video human-readable', () => {
         oficio: 'Electricidad',
         oficio_principal: 'Electricidad',
         especializacion: 'Aver\u00edas y reparaciones el\u00e9ctricas',
-        codigo_postal: '28111',
+        codigo_postal: '28100',
       }
     );
     const admin = await adminLogin(request);
@@ -1035,7 +1035,7 @@ test.describe('RUANA QA critica con video human-readable', () => {
         oficio: 'Electricidad',
         oficio_principal: 'Electricidad',
         especializacion: 'Aver\u00edas y reparaciones el\u00e9ctricas',
-        codigo_postal: '28121',
+        codigo_postal: '28701',
       }
     );
 

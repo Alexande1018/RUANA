@@ -47,6 +47,14 @@
         }),
         validate: (p) => {
             if (!p.max_usos || p.max_usos < 1) return 'Indica un maximo de usos valido.';
+            if (p.codigo_postal) {
+                var cpApi = global.RuanaCodigoPostal;
+                var formatoCp = cpApi && cpApi.validarFormato
+                    ? cpApi.validarFormato(p.codigo_postal)
+                    : null;
+                if (formatoCp && !formatoCp.ok) return formatoCp.message;
+                if (formatoCp) p.codigo_postal = formatoCp.cp;
+            }
             return null;
         },
         getConfirmSummary: (p) => {

@@ -657,6 +657,15 @@ def actualizar_aliado(db, codigo: str, **kwargs) -> Dict[str, Any]:
         if not campos_update:
             return {'status': 'error', 'message': 'No fields to update'}
 
+        if 'codigo_postal' in campos_update:
+            from core.services.codigo_postal import validar_codigo_postal_es
+            cp_norm, cp_err = validar_codigo_postal_es(
+                campos_update.get('codigo_postal'), obligatorio=True
+            )
+            if cp_err:
+                return {'status': 'error', 'message': cp_err}
+            campos_update['codigo_postal'] = cp_norm
+
         try:
             with db._connect() as conn:
                 cursor = conn.cursor()

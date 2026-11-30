@@ -98,6 +98,7 @@ STATIC_CSS_JS = (
     "js/aliado-sync-module.js",
     "js/apelar-expulsion.js",
     "js/negociacion-guiada.js",
+    "js/codigo-postal.js",
     "js/phone-countries.js",
     "js/phone-input.js",
     "js/referidos-module.js",

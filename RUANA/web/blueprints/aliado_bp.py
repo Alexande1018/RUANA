@@ -622,6 +622,15 @@ def registrar_aliado():
 
         # Pre-check: si CP lleno y oficio ocupado en todos → se registrará como en_espera (no error)
 
+        from core.services.codigo_postal import validar_codigo_postal_es
+        codigo_postal, cp_err = validar_codigo_postal_es(codigo_postal, obligatorio=True)
+        if cp_err:
+            return _registro_reject(
+                'codigo_postal',
+                'codigo_postal_inexistente',
+                cp_err,
+            )
+
         # Crear aliado con código personal NUEVO (distinto del código de invitación).
         # Si había placeholder legacy, se elimina tras el registro para no dejar duplicados.
         descripcion_servicio = (data.get('descripcion') or data.get('descripcion_servicio') or '').strip() or None
@@ -1045,6 +1054,12 @@ def actualizar_aliado_db(codigo):
             return jsonify({'status': 'error', 'message': 'No autorizado a actualizar otro aliado'}), 403
         data = request.get_json() or {}
         data = {k: v for k, v in data.items() if k in _ALIADO_SELF_EDITABLE_FIELDS}
+        if 'codigo_postal' in data:
+            from core.services.codigo_postal import validar_codigo_postal_es
+            cp_norm, cp_err = validar_codigo_postal_es(data.get('codigo_postal'), obligatorio=True)
+            if cp_err:
+                return jsonify({'status': 'error', 'message': cp_err, 'field': 'codigo_postal'}), 400
+            data['codigo_postal'] = cp_norm
         db = get_db()
         result = db.actualizar_aliado(codigo, **data)
         

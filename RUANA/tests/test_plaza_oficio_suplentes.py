@@ -317,7 +317,7 @@ def test_registro_api_sin_suboficios_no_falla(client, sqlite_db, monkeypatch):
             "marca": "M",
             "oficio": "Carpintería de madera e interior",
             "oficio_principal": "Carpintería de madera e interior",
-            "codigo_postal": "12345",
+            "codigo_postal": "12001",
             "email": "nuevo_sin_sub@example.com",
             "telefono": "+34600040001",
             "codigo_invitacion": "INV01",
