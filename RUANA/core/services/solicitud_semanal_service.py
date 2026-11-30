@@ -586,7 +586,11 @@ def _enlace_aviso_respuesta(tipo_respuesta: str, contacto_id: Any) -> str:
 
 
 def _textos_aviso_respuesta(
-    nombre_respondente: str, oficio: str, tipo_respuesta: str, enlace: str
+    nombre_respondente: str,
+    oficio: str,
+    tipo_respuesta: str,
+    enlace: str,
+    oficio_respondente: str = "",
 ) -> Dict[str, str]:
     nombre = _nombre_visible(nombre_respondente)
     oficio_txt = (oficio or "profesional").strip() or "profesional"
@@ -602,13 +606,18 @@ def _textos_aviso_respuesta(
             "Equipo RUANA."
         )
     else:
-        mensaje = f"{nombre} puede ayudarte con tu solicitud de {oficio_txt}"
-        titulo = "Alguien puede ayudarte con tu solicitud"
-        asunto = "Alguien puede ayudarte con tu solicitud en RUANA"
+        # «[Nombre], [oficio], puede ayudarte con tu solicitud. Entra y abre la negociación»
+        oficio_resp = (oficio_respondente or "").strip() or oficio_txt
+        mensaje = (
+            f"{nombre}, {oficio_resp}, puede ayudarte con tu solicitud. "
+            "Entra y abre la negociación."
+        )
+        titulo = f"{nombre} puede ayudarte con tu solicitud"
+        asunto = f"{nombre} puede ayudarte con tu solicitud"
         cuerpo = (
-            f"{mensaje}.\n\n"
-            "Abre el chat guiado en RUANA (el contacto se queda dentro de la app):\n"
+            f"{mensaje}\n\n"
             f"{enlace}\n\n"
+            "La negociación se hace dentro de RUANA.\n\n"
             "Equipo RUANA."
         )
     return {
@@ -629,29 +638,36 @@ def _avisar_solicitante_respuesta(
     tipo_respuesta: str,
     contacto_id: Any = None,
 ) -> None:
-    """Aviso in-app + email al autor. Un fallo no debe romper la respuesta."""
+    """Aviso in-app + email al autor. Un fallo no debe romper la respuesta.
+
+    Un solo aviso y un solo correo por respondente y solicitud (= por contacto
+    en «Puedo ayudar»), gracias a la clave única ``sol_sem_resp:{id}:{codigo}``.
+    """
+    from core.services import aviso_contacto_service
+
     try:
         if tipo_respuesta not in ("puedo_ayudar", "conozco_alguien"):
             return
         solicitante = (sol.get("solicitante_codigo") or "").strip()
         if not solicitante or solicitante == (respondente_codigo or "").strip():
             return
-        try:
-            schema_ok = getattr(db, "_migrar_notificaciones_clave_unica", None)
-            if schema_ok:
-                with db._lock:
-                    conn = db._connect()
-                    try:
-                        db._migrar_notificaciones_clave_unica(conn, conn.cursor())
-                        conn.commit()
-                    finally:
-                        conn.close()
-        except Exception:
-            logger.exception("[RUANA][SOL_SEM] No se pudo asegurar clave_unica")
+        destinatario = aviso_contacto_service.destinatario_avisos(db, solicitante)
+        if not destinatario["app"]:
+            return
+        aviso_contacto_service.asegurar_clave_unica(db)
 
+        oficio_respondente = ""
+        if tipo_respuesta == "puedo_ayudar":
+            oficio_respondente = aviso_contacto_service.destinatario_avisos(
+                db, respondente_codigo
+            )["oficio"]
         enlace = _enlace_aviso_respuesta(tipo_respuesta, contacto_id)
         textos = _textos_aviso_respuesta(
-            respondente_nombre, sol.get("oficio") or "", tipo_respuesta, enlace
+            respondente_nombre,
+            sol.get("oficio") or "",
+            tipo_respuesta,
+            enlace,
+            oficio_respondente=oficio_respondente,
         )
         metadata = {
             "solicitud_semanal_id": int(sol["id"]),
@@ -678,8 +694,7 @@ def _avisar_solicitante_respuesta(
         )
         if estado != "created":
             return
-        destinatario = db.obtener_aliado_por_codigo(solicitante) or {}
-        email = (destinatario.get("email") or "").strip()
+        email = destinatario["email"]
         if not email:
             return
         saludo = _nombre_visible(destinatario.get("nombre") or sol.get("solicitante_nombre") or "")

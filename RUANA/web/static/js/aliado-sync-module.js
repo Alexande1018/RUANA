@@ -683,6 +683,14 @@
 
   function bootstrapPrivatePanel() {
     document.addEventListener('DOMContentLoaded', async () => {
+      // Enlace de aviso (/aliado?contacto_id=N): si no hay sesión volvemos a '/',
+      // así que lo guardamos para abrir ese chat guiado al entrar.
+      try {
+        const pendienteId = parseInt(new URLSearchParams(window.location.search || '').get('contacto_id') || '', 10);
+        if (pendienteId > 0) {
+          localStorage.setItem('ruana_contacto_pendiente', JSON.stringify({ id: pendienteId, ts: Date.now() }));
+        }
+      } catch (_) { /* ignore */ }
       const errorContainer = document.getElementById('error-bootstrap');
       const failMsg = 'No se pudieron cargar tus datos. Intenta de nuevo desde el inicio.';
       try {
