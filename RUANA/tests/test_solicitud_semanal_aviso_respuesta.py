@@ -90,8 +90,11 @@ def test_puedo_ayudar_avisa_al_autor(sqlite_db, monkeypatch):
     avisos = _avisos_respuesta(sqlite_db, "JAIME")
     assert len(avisos) == 1
     n = avisos[0]
-    assert "Marta puede ayudarte con tu solicitud de" in n["mensaje"]
-    assert "Fontanería" in n["mensaje"]
+    # «[Nombre], [oficio], puede ayudarte con tu solicitud. Entra y abre la negociación»
+    assert n["mensaje"] == (
+        "Marta, Fontanería y fontanería-gas, puede ayudarte con tu solicitud. "
+        "Entra y abre la negociación."
+    )
     meta = n["metadata"]
     assert meta["contacto_id"] == ayuda["contacto_id"]
     assert meta["solicitud_semanal_id"] == creada["id"]
@@ -274,7 +277,7 @@ def test_respondente_de_grupo_cercano_avisa(sqlite_db, monkeypatch):
     assert ayuda["status"] == "success"
     avisos = _avisos_respuesta(sqlite_db, "92979")
     assert len(avisos) == 1
-    assert "Stop Fugas puede ayudarte" in avisos[0]["mensaje"]
+    assert avisos[0]["mensaje"].startswith("Stop Fugas, Fontanería y fontanería-gas, puede ayudarte")
     assert enviados
 
 

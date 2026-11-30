@@ -570,13 +570,34 @@
         }
     }
 
+    const CONTACTO_PENDIENTE_KEY = 'ruana_contacto_pendiente';
+    const CONTACTO_PENDIENTE_TTL_MS = 2 * 60 * 60 * 1000;
+
+    function abrirContactoPendienteGuardado() {
+        // Enlace de aviso abierto sin sesión: tras entrar, abre ese chat guiado.
+        try {
+            const raw = global.localStorage && global.localStorage.getItem(CONTACTO_PENDIENTE_KEY);
+            if (!raw) return;
+            if (document.body.classList.contains('panel-loading')) return;
+            global.localStorage.removeItem(CONTACTO_PENDIENTE_KEY);
+            const data = JSON.parse(raw) || {};
+            const id = parseInt(data.id, 10);
+            if (!id || !data.ts || (Date.now() - Number(data.ts)) > CONTACTO_PENDIENTE_TTL_MS) return;
+            abrirNegociacionDesdeShell(id);
+        } catch (_) { /* ignore */ }
+    }
+
     function abrirEnlaceContactoDesdeUrl() {
         try {
-            if (!global.location || !global.location.search) return;
-            const params = new URLSearchParams(global.location.search);
+            if (!global.location) return;
+            const params = new URLSearchParams(global.location.search || '');
             if (params.get('stripe_pago')) return;
             const raw = params.get('contacto_id');
-            if (!raw) return;
+            if (!raw) {
+                abrirContactoPendienteGuardado();
+                return;
+            }
+            try { global.localStorage && global.localStorage.removeItem(CONTACTO_PENDIENTE_KEY); } catch (_) {}
             const id = parseInt(raw, 10);
             if (!id) return;
             if (document.body.classList.contains('panel-loading')) return;

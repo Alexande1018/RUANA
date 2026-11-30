@@ -24,6 +24,7 @@ from core.services import (
     admin_dashboard_service,
     admin_service,
     aliado_service,
+    aviso_contacto_service,
     catalogo_service,
     chat_service,
     cloud_logging_service,
@@ -1361,6 +1362,44 @@ def purga_mensual():
 _admin_bp_logger = logging.getLogger(__name__)
 
 
+def _recordatorios_contactos_24h(db, dry_run: bool = False):
+    """Recordatorio 24 h de contactos en «iniciado» sin mensajes (app + correo, una vez)."""
+    try:
+        res = aviso_contacto_service.enviar_recordatorios_contactos_parados(db, dry_run=dry_run)
+        if res.get('status') == 'success' and not dry_run and res.get('total'):
+            admin_service.registrar_evento_sistema(
+                db,
+                tipo='recordatorio_contactos_24h',
+                descripcion=f"{res.get('total', 0)} contacto(s) parado(s) recordados",
+                actor_tipo='cron' if _cron_secret_valid() else 'admin',
+                metadata={
+                    'avisos_app': res.get('avisos_app', 0),
+                    'correos': res.get('correos', 0),
+                    'contactos': [d.get('contacto_id') for d in res.get('detalle', [])],
+                },
+            )
+        return res
+    except Exception:
+        _admin_bp_logger.exception("Fallo en recordatorios de contactos 24 h")
+        return {'status': 'error', 'message': 'Fallo en recordatorios de contactos'}
+
+
+@admin_bp.route('/api/admin/contactos/recordatorios-24h', methods=['POST'])
+@require_admin_escritura_or_cron
+def admin_recordatorios_contactos_24h():
+    """
+    POST /api/admin/contactos/recordatorios-24h  {"dry_run": true|false}
+    Lo mismo que hace el motor periódico tras evaluar: avisa una sola vez a las
+    dos partes de cada contacto en «iniciado» sin mensajes desde hace 24 h
+    (máx. 7 días, solicitud aún abierta). dry_run por defecto: solo lista.
+    """
+    data = request.get_json(silent=True) or {}
+    dry_run = data.get('dry_run', True) not in (False, 0, '0', 'false', 'False')
+    res = _recordatorios_contactos_24h(get_db(), dry_run=dry_run)
+    code = 200 if res.get('status') == 'success' else 500
+    return jsonify({**res, 'timestamp': datetime.now().isoformat()}), code
+
+
 @admin_bp.route('/api/admin/motor/evaluar-periodico', methods=['POST'])
 @require_admin_escritura_or_cron
 def admin_motor_evaluar_periodico():
@@ -1372,6 +1411,11 @@ def admin_motor_evaluar_periodico():
     try:
         db = get_db()
         resultado = evaluacion_service.ejecutar_motor_periodico(db)
+        # Paso aparte del motor: recordatorio único a las 24 h de contactos
+        # parados. No toca el Score y un fallo aquí no afecta al motor.
+        recordatorios = _recordatorios_contactos_24h(db)
+        if recordatorios is not None:
+            resultado = {**resultado, 'recordatorios_contactos': recordatorios}
         if resultado.get('status') == 'success':
             admin_service.registrar_evento_sistema(
                 db,
