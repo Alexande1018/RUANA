@@ -373,3 +373,202 @@ def test_health_db_informa_del_init(client, monkeypatch):
     assert data["db"] == "ok"
     assert data["schema_init"] == "fast_path"
     assert data["schema_init_ms"] == 120
+
+
+# --------------------------------------------------------------- pasos que capturan su error
+class _PgError(Exception):
+    def __init__(self, msg, sqlstate):
+        super().__init__(msg)
+        self.sqlstate = sqlstate
+
+
+def _lock_timeout():
+    return _PgError("canceling statement due to lock timeout", "55P03")
+
+
+class _CursorQueFalla:
+    """Cursor que lanza ``exc_factory()`` en las sentencias que contienen ``patron``."""
+
+    def __init__(self, patron, exc_factory):
+        self.patron = patron
+        self.exc_factory = exc_factory
+        self.sql = []
+
+    def execute(self, sql, params=None):
+        self.sql.append(sql)
+        if self.patron and self.patron in sql:
+            raise self.exc_factory()
+
+    def fetchall(self):
+        return []
+
+    def fetchone(self):
+        return None
+
+
+_DB_PG = SimpleNamespace(backend="postgres")
+
+# (facade en DBManager o función del módulo, patrón SQL que falla, nombre del paso)
+SITIOS_QUE_CAPTURAN = [
+    ("_migrar_solicitudes_proximidad", "ADD COLUMN IF NOT EXISTS destino", "solicitudes_proximidad"),
+    ("_migrar_solicitudes_candidato", "candidato_por_nombre", "solicitudes_candidato"),
+    ("_migrar_solicitudes_semanales", "solicitudes_semanales_respuestas", "solicitudes_semanales"),
+    ("_migrar_invitaciones_solicitud_id", "idx_invitaciones_solicitud_id", "invitaciones_solicitud_id"),
+    ("_migrar_aliados_invitado_por", "idx_aliados_invitado_por", "aliados_invitado_por_indice"),
+    ("_migrar_aliados_pin_personal", "pin_hash", "aliados_pin_personal"),
+    ("_migrar_pago_manual_allowlist", "CREATE TABLE IF NOT EXISTS ruana_metodos_pago_manual", "pago_manual_allowlist"),
+    ("_migrar_pago_manual_allowlist", "GRANT SELECT, INSERT", "acceso_metodos_pago_manual_1"),
+    ("_migrar_notificaciones_clave_unica", "clave_unica", "notificaciones_clave_unica"),
+]
+
+
+def _fake_unlocked_db(monkeypatch, sitio, cursor):
+    """DB falsa para _init_postgres_schema_unlocked: todo no-op salvo ``sitio`` (real)."""
+    from unittest.mock import MagicMock
+
+    db = MagicMock()
+    db.backend = "postgres"
+    db._connect.return_value = _CompatConn()
+    for name in ("_asegurar_ids_serial_tablas_financieras", "_migrar_competencia_postgres",
+                 "_migrar_payment_conflicts_postgres", "_asegurar_tabla_migraciones",
+                 "_migrar_notificaciones_clave_unica"):
+        monkeypatch.setattr(schema_service, name, lambda *a, **k: None)
+    fn = _REAL_SITIOS[sitio]
+    if sitio == "_migrar_notificaciones_clave_unica":
+        monkeypatch.setattr(schema_service, sitio, lambda _db, conn, _cur: fn(_DB_PG, conn, cursor))
+    else:
+        getattr(db, sitio).side_effect = lambda conn, _cur: fn(_DB_PG, conn, cursor)
+    return db
+
+
+_REAL_SITIOS = {name: getattr(schema_service, name) for name, _, _ in SITIOS_QUE_CAPTURAN}
+
+
+@pytest.mark.parametrize("sitio,patron,paso", SITIOS_QUE_CAPTURAN)
+def test_paso_que_captura_su_error_deja_init_parcial(monkeypatch, caplog, sitio, patron, paso):
+    cursor = _CursorQueFalla(patron, _lock_timeout)
+    db = _fake_unlocked_db(monkeypatch, sitio, cursor)
+    caplog.set_level(logging.WARNING, logger="ruana.db.schema")
+    assert schema_service._init_postgres_schema_unlocked(db) == "partial"
+    assert any(patron in s for s in cursor.sql)  # de verdad se ejecutó y falló
+    assert f"schema_init aviso paso={paso}" in caplog.text
+    assert "schema_init partial pasos=" in caplog.text and paso in caplog.text
+
+
+@pytest.mark.parametrize("sitio,patron,paso", SITIOS_QUE_CAPTURAN[:4])
+def test_paso_que_captura_su_error_no_graba_marca(monkeypatch, sitio, patron, paso):
+    cursor = _CursorQueFalla(patron, _lock_timeout)
+    db = _fake_unlocked_db(monkeypatch, sitio, cursor)
+    db.settings = SimpleNamespace(database_url="postgresql://fake/partial")
+    db._connect.side_effect = [_PoolConn(_RawConn(marker="vieja")), _CompatConn()]
+    server = FakeServer()
+
+    def run(url, migrate, **kw):
+        return _REAL_RUN_WITH_SCHEMA_LOCK(url, migrate, connect=server.connect, timeout_s=1, poll_s=0.01, **kw)
+
+    monkeypatch.setattr(schema_lock, "run_with_schema_lock", run)
+    assert schema_service._init_postgres_schema(db) == "partial"
+    assert server.marker is None
+
+
+def test_sin_errores_init_completo_y_marca(monkeypatch):
+    cursor = _CursorQueFalla(None, _lock_timeout)
+    db = _fake_unlocked_db(monkeypatch, "_migrar_pago_manual_allowlist", cursor)
+    assert schema_service._init_postgres_schema_unlocked(db) is True
+
+
+@pytest.mark.parametrize("sqlstate", ["42501", "42704", "42710"])
+def test_grant_sin_privilegio_es_esperado_y_permite_marca(monkeypatch, sqlstate):
+    """GRANT/REVOKE/POLICY sin privilegio, rol inexistente o policy duplicada: por diseño."""
+    def err():
+        return _PgError("permission denied / role does not exist", sqlstate)
+
+    class _CursorGrantFalla(_CursorQueFalla):
+        def execute(self, sql, params=None):
+            self.sql.append(sql)
+            if any(k in sql for k in ("GRANT", "REVOKE", "CREATE POLICY")):
+                raise err()
+
+    cursor = _CursorGrantFalla(None, err)
+    db = _fake_unlocked_db(monkeypatch, "_migrar_pago_manual_allowlist", cursor)
+    db.settings = SimpleNamespace(database_url="postgresql://fake/grant")
+    db._connect.side_effect = [_PoolConn(_RawConn(marker="vieja")), _CompatConn()]
+    server = FakeServer()
+
+    def run(url, migrate, **kw):
+        return _REAL_RUN_WITH_SCHEMA_LOCK(url, migrate, connect=server.connect, timeout_s=1, poll_s=0.01, **kw)
+
+    monkeypatch.setattr(schema_lock, "run_with_schema_lock", run)
+    assert schema_service._init_postgres_schema(db) == "migrated"
+    assert sum(1 for s in cursor.sql if "GRANT" in s or "REVOKE" in s or "CREATE POLICY" in s) == 4
+    assert server.marker and server.marker[0] == schema_lock.schema_version()
+
+
+def test_grant_con_otro_error_si_cuenta():
+    avisos = []
+    tok = schema_service._AVISOS_INIT.set(avisos)
+    try:
+        schema_service._asegurar_acceso_app_metodos_pago_manual(_CursorQueFalla("GRANT SELECT", _lock_timeout))
+    finally:
+        schema_service._AVISOS_INIT.reset(tok)
+    assert avisos == ["acceso_metodos_pago_manual_1"]
+
+
+def test_tabla_notificaciones_inexistente_es_esperado():
+    avisos = []
+    tok = schema_service._AVISOS_INIT.set(avisos)
+    try:
+        schema_service._migrar_notificaciones_clave_unica(
+            _DB_PG, None, _CursorQueFalla("clave_unica", lambda: _PgError("no existe", "42P01"))
+        )
+    finally:
+        schema_service._AVISOS_INIT.reset(tok)
+    assert avisos == []
+
+
+def test_add_column_duplicada_en_pago_manual_es_esperado():
+    avisos = []
+    tok = schema_service._AVISOS_INIT.set(avisos)
+    try:
+        schema_service._migrar_pago_manual_allowlist(
+            _DB_PG, None, _CursorQueFalla("ALTER TABLE ruana_metodos_pago_manual ADD COLUMN",
+                                          lambda: _PgError("already exists", "42701"))
+        )
+    finally:
+        schema_service._AVISOS_INIT.reset(tok)
+    assert avisos == []
+
+
+def test_sqlstate_se_lee_aunque_compat_lo_envuelva():
+    import sqlite3
+
+    try:
+        try:
+            raise _PgError("dup", "23505")
+        except _PgError as inner:
+            raise sqlite3.IntegrityError("dup") from inner
+    except sqlite3.IntegrityError as outer:
+        assert schema_service._sqlstate(outer) == "23505"
+
+
+def test_fuera_del_init_no_se_registra_nada():
+    assert schema_service._AVISOS_INIT.get() is None
+    assert schema_service._registrar_aviso_init("x", _lock_timeout()) is False
+
+
+def test_no_quedan_prints_de_aviso_sin_registrar_en_schema_service():
+    """Todo ``except`` que imprime un aviso y sigue pasa por _registrar_aviso_init."""
+    src = Path(schema_service.__file__).read_text(encoding="utf-8")
+    import re
+
+    sueltos = [m.group(0) for m in re.finditer(r'print\(f"\[RUANA\]\[DB\] Aviso[^\n]*', src)]
+    assert sueltos == ['print(f"[RUANA][DB] Aviso migrar {paso}: {exc}")']
+
+
+def test_sql_de_acceso_pago_manual_sin_placeholders_sueltos():
+    """El DO $$ del GRANT de secuencia llevaba '%s' sin parámetros: psycopg lo
+    rechazaba en cliente en cada arranque (ProgrammingError, sin SQLSTATE)."""
+    cursor = _CursorQueFalla(None, _lock_timeout)
+    schema_service._asegurar_acceso_app_metodos_pago_manual(cursor)
+    assert len(cursor.sql) == 4
+    assert all("%" not in s for s in cursor.sql)

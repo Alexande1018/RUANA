@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from core.db_constants import RUANA_ROOT, ALIADO_FOTO_PERFIL_COLUMN, ESTADOS_GRUPO
 
+import contextvars
 import json
 import logging
 import sqlite3
@@ -24,6 +25,59 @@ from core.repositories.schema_repo import SchemaRepo
 _repo = SchemaRepo()
 _schema_logger = logging.getLogger("ruana.db.schema")
 SCHEMA_INIT_FAIL_MARKER = "ruana_postgres_schema_init_failed"
+
+# --- Avisos del init (pasos que capturan su excepción y siguen) --------------
+# Durante _init_postgres_schema_unlocked se recogen aquí los pasos que fallaron
+# aunque el init "siga". Si hay alguno, el resultado es "partial" y NO se graba
+# la marca de esquema: el siguiente arranque vuelve a hacer el init completo.
+_AVISOS_INIT: "contextvars.ContextVar[Optional[List[str]]]" = contextvars.ContextVar(
+    "ruana_schema_init_avisos", default=None
+)
+
+# SQLSTATE esperados "por diseño" en sitios concretos (no cuentan como aviso).
+SQLSTATE_INSUFFICIENT_PRIVILEGE = "42501"  # GRANT/REVOKE/POLICY sin permiso u owner
+SQLSTATE_UNDEFINED_OBJECT = "42704"        # rol inexistente en GRANT/POLICY
+SQLSTATE_DUPLICATE_OBJECT = "42710"        # policy creada a la vez por otro proceso
+SQLSTATE_UNDEFINED_TABLE = "42P01"         # tabla aún no creada (el caller reintenta)
+SQLSTATE_DUPLICATE_COLUMN = "42701"        # ADD COLUMN de columna ya existente
+ESPERADOS_GRANT = frozenset({
+    SQLSTATE_INSUFFICIENT_PRIVILEGE, SQLSTATE_UNDEFINED_OBJECT, SQLSTATE_DUPLICATE_OBJECT,
+})
+
+
+def _sqlstate(exc: BaseException) -> Optional[str]:
+    """SQLSTATE de psycopg (también si postgres_compat lo envolvió en sqlite3.*)."""
+    seen = 0
+    cur: Optional[BaseException] = exc
+    while cur is not None and seen < 5:
+        code = getattr(cur, "sqlstate", None) or getattr(cur, "pgcode", None)
+        if code:
+            return str(code)
+        cur = cur.__cause__ or cur.__context__
+        seen += 1
+    return None
+
+
+def _registrar_aviso_init(paso: str, exc: BaseException, esperados: frozenset = frozenset()) -> bool:
+    """Registra un paso del init que capturó su excepción. True si cuenta como aviso.
+
+    ``esperados``: SQLSTATE que en ESE sitio son normales en cada arranque (p. ej.
+    GRANT sin privilegio); esos no hacen el init parcial. Fuera del init (llamadas
+    en tiempo de ejecución) solo se imprime, como antes.
+    """
+    code = _sqlstate(exc)
+    print(f"[RUANA][DB] Aviso migrar {paso}: {exc}")
+    if code is not None and code in esperados:
+        return False
+    avisos = _AVISOS_INIT.get()
+    if avisos is None:
+        return False
+    avisos.append(paso)
+    _log_schema_init(
+        "aviso", logging.WARNING, paso=paso, error=type(exc).__name__, sqlstate=code or "-",
+    )
+    return True
+
 
 # --- Extraído de DBManager (schema) ---
 # NOTA: el DDL de _init_db y las migraciones *_si_procede se ejecutan vía
@@ -539,7 +593,7 @@ def _migrar_grupos_nombre_unique_si_procede(db, conn, cursor) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_grupos_nombre_unique ON grupos(LOWER(nombre))",
         )
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso al crear índice único grupos.nombre: {ex}")
+        _registrar_aviso_init("grupos_nombre_unique", ex)
     _repo.registrar_migracion(cursor, 'grupos_nombre_unique_v1')
 
 def _migrar_grupo_madre_v1_postgres(cursor) -> None:
@@ -881,8 +935,9 @@ def _migrar_notificaciones_clave_unica(db, conn, cursor) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_notificaciones_aliado_clave_unica "
             "ON notificaciones_aliado(clave_unica)",
         )
-    except Exception:
-        # Si la tabla aún no existe, el caller la creará y reintentará.
+    except Exception as ex:
+        # Si la tabla aún no existe, el caller la creará y reintentará (esperado).
+        _registrar_aviso_init("notificaciones_clave_unica", ex, frozenset({SQLSTATE_UNDEFINED_TABLE}))
         return
 
 def _migrar_centro_comunicacion_ruana(db, conn, cursor) -> None:
@@ -2565,7 +2620,7 @@ def _migrar_retador_rename(db, conn, cursor) -> None:
             try:
                 _repo.execute(cursor, f"ALTER TABLE competencia RENAME COLUMN {old_name} TO {new_name}")
             except Exception as ex:
-                print(f"[RUANA][DB] Aviso al renombrar {old_name}→{new_name}: {ex}")
+                _registrar_aviso_init(f"retador_rename_{old_name}", ex)
     _repo.registrar_migracion(cursor, 'retador_rename_v1')
 
 def _migrar_competencia_permanencia(db, conn, cursor) -> None:
@@ -2664,7 +2719,7 @@ def _migrar_drop_especializaciones(db, conn, cursor) -> None:
             try:
                 _repo.execute(cursor, f"ALTER TABLE aliados DROP COLUMN {col}")
             except Exception as ex:
-                print(f"[RUANA][DB] Aviso al eliminar columna {col}: {ex}")
+                _registrar_aviso_init(f"drop_especializaciones_{col}", ex)
     _repo.registrar_migracion(cursor, 'drop_especializaciones_v1')
 
 def _migrar_referidos_origen(db, conn, cursor) -> None:
@@ -2694,8 +2749,8 @@ def _migrar_aliados_invitado_por(db, conn, cursor) -> None:
         _repo.execute(cursor, 
             "CREATE INDEX IF NOT EXISTS idx_aliados_invitado_por ON aliados(invitado_por_codigo)"
         )
-    except Exception:
-        pass
+    except Exception as ex:
+        _registrar_aviso_init("aliados_invitado_por_indice", ex)
 
 def _migrar_invitaciones_solicitud_id(db, conn, cursor) -> None:
     """Vincula invitaciones «Conozco a alguien» con la solicitud de origen."""
@@ -2712,7 +2767,7 @@ def _migrar_invitaciones_solicitud_id(db, conn, cursor) -> None:
             "CREATE INDEX IF NOT EXISTS idx_invitaciones_solicitud_id ON invitaciones(solicitud_id)"
         )
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar invitaciones.solicitud_id: {ex}")
+        _registrar_aviso_init("invitaciones_solicitud_id", ex)
 
 def _migrar_invitaciones_crecimiento_grupo(db, conn, cursor) -> None:
     """Campos para invitaciones de crecimiento orgánico de grupo."""
@@ -2739,7 +2794,7 @@ def _migrar_invitaciones_crecimiento_grupo(db, conn, cursor) -> None:
             "CREATE INDEX IF NOT EXISTS idx_invitaciones_tipo ON invitaciones(tipo)"
         )
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar invitaciones crecimiento grupo: {ex}")
+        _registrar_aviso_init("invitaciones_crecimiento_grupo", ex)
 
 def _migrar_invitaciones_revocada(db, conn, cursor) -> None:
     """Marca temporal de revocación para códigos «Conozco a alguien» caducados."""
@@ -2753,7 +2808,7 @@ def _migrar_invitaciones_revocada(db, conn, cursor) -> None:
             if "revocada_en" not in columnas:
                 _repo.execute(cursor, "ALTER TABLE invitaciones ADD COLUMN revocada_en DATETIME")
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar invitaciones.revocada_en: {ex}")
+        _registrar_aviso_init("invitaciones_revocada_en", ex)
 
 def _migrar_grupo_crecimiento_recompensas(db, conn, cursor) -> None:
     """Tabla de auditoría para recompensas de crecimiento de grupo."""
@@ -2774,7 +2829,7 @@ def _migrar_grupo_crecimiento_recompensas(db, conn, cursor) -> None:
             "CREATE INDEX IF NOT EXISTS idx_gcr_invitador ON grupo_crecimiento_recompensas(invitador_codigo)"
         )
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar grupo_crecimiento_recompensas: {ex}")
+        _registrar_aviso_init("grupo_crecimiento_recompensas", ex)
 
 def _migrar_solicitudes_candidato(db, conn, cursor) -> None:
     """Campos para candidato pendiente e incorporación del aliado invitado."""
@@ -2807,7 +2862,7 @@ def _migrar_solicitudes_candidato(db, conn, cursor) -> None:
                 if col not in columnas:
                     _repo.execute(cursor, f"ALTER TABLE solicitudes ADD COLUMN {col} {def_sql}")
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar solicitudes candidato: {ex}")
+        _registrar_aviso_init("solicitudes_candidato", ex)
 
 def _migrar_solicitudes_proximidad(db, conn, cursor) -> None:
     """Enrutado Nueva conexión: destino local, recomendación cercana o buscando ayuda."""
@@ -2832,7 +2887,7 @@ def _migrar_solicitudes_proximidad(db, conn, cursor) -> None:
             if col not in columnas:
                 _repo.execute(cursor, f"ALTER TABLE solicitudes ADD COLUMN {col} {def_sql}")
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar solicitudes proximidad: {ex}")
+        _registrar_aviso_init("solicitudes_proximidad", ex)
 
 
 def _indice_varias_solicitudes_por_semana(cursor) -> None:
@@ -2933,7 +2988,7 @@ def _migrar_solicitudes_semanales(db, conn, cursor) -> None:
             ON solicitudes_semanales_respuestas(solicitud_semanal_id)
         """)
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar solicitudes_semanales: {ex}")
+        _registrar_aviso_init("solicitudes_semanales", ex)
 
 
 def _migrar_pago_manual_allowlist(db, conn, cursor) -> None:
@@ -2987,7 +3042,8 @@ def _migrar_pago_manual_allowlist(db, conn, cursor) -> None:
         existentes = set()
         try:
             existentes = set(_repo.columnas_tabla(cursor, "ruana_metodos_pago_manual") or [])
-        except Exception:
+        except Exception as ex:
+            _registrar_aviso_init("pago_manual_allowlist_columnas", ex)
             existentes = set()
         col_specs = {
             "bizum_num": "TEXT",
@@ -3005,16 +3061,23 @@ def _migrar_pago_manual_allowlist(db, conn, cursor) -> None:
                 continue
             try:
                 _repo.execute(cursor, f"ALTER TABLE ruana_metodos_pago_manual ADD COLUMN {col} {spec}")
-            except Exception:
-                pass
+            except Exception as ex:
+                # Ya existe (lectura de columnas fallida/obsoleta) → esperado.
+                _registrar_aviso_init(
+                    f"pago_manual_allowlist_add_{col}", ex, frozenset({SQLSTATE_DUPLICATE_COLUMN})
+                )
         if getattr(db, "backend", None) == "postgres":
             _asegurar_acceso_app_metodos_pago_manual(cursor)
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar pago_manual_allowlist: {ex}")
+        _registrar_aviso_init("pago_manual_allowlist", ex)
 
 
 def _asegurar_acceso_app_metodos_pago_manual(cursor) -> None:
     """El rol de Flask debe poder leer/escribir cobro; anon sigue sin política."""
+    # Ojo: ningún carácter de porcentaje en estas sentencias (ni en comentarios SQL):
+    # psycopg lo toma por placeholder y la sentencia falla en cliente. El GRANT de
+    # secuencia usaba format(... %s ...) y fallaba así en cada arranque; ahora
+    # concatena (pg_get_serial_sequence ya devuelve el nombre entrecomillado).
     sentencias = (
         "REVOKE ALL ON TABLE ruana_metodos_pago_manual FROM PUBLIC",
         "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ruana_metodos_pago_manual TO CURRENT_USER",
@@ -3024,7 +3087,7 @@ def _asegurar_acceso_app_metodos_pago_manual(cursor) -> None:
         BEGIN
           seq := pg_get_serial_sequence('ruana_metodos_pago_manual', 'id');
           IF seq IS NOT NULL THEN
-            EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE %s TO CURRENT_USER', seq);
+            EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE ' || seq || ' TO CURRENT_USER';
           END IF;
         END $$
         """,
@@ -3046,11 +3109,13 @@ def _asegurar_acceso_app_metodos_pago_manual(cursor) -> None:
         END $$
         """,
     )
-    for sql in sentencias:
+    for i, sql in enumerate(sentencias):
         try:
             _repo.execute(cursor, sql)
         except Exception as ex:
-            print(f"[RUANA][DB] Aviso acceso metodos_pago_manual: {ex}")
+            # Sin privilegio / rol inexistente / policy ya creada: esperado en cada
+            # arranque según el rol de conexión → no hace el init parcial.
+            _registrar_aviso_init(f"acceso_metodos_pago_manual_{i}", ex, ESPERADOS_GRANT)
 
 
 def _aplicar_esquema_pin_personal(db, cursor) -> None:
@@ -3115,7 +3180,7 @@ def _migrar_aliados_pin_personal(db, conn, cursor) -> None:
     try:
         _aplicar_esquema_pin_personal(db, cursor)
     except Exception as ex:
-        print(f"[RUANA][DB] Aviso migrar aliados_pin_personal: {ex}")
+        _registrar_aviso_init("aliados_pin_personal", ex)
 
 def _migrar_aliados_eliminados(db, conn, cursor) -> None:
     """Tabla de archivo: un único registro por aliado eliminado definitivamente."""
@@ -3418,6 +3483,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
     aislado falló (sin marca: se reintenta en el próximo arranque); False = falló."""
     conn = None
     avisos: List[str] = []
+    token_avisos = _AVISOS_INIT.set(avisos)  # los pasos que capturan su error se apuntan aquí
     try:
         conn = _ConexionTimeoutsLocales(db._connect())  # SET LOCAL 5s/30s por transacción
         cursor = conn.cursor()
@@ -3427,7 +3493,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             _asegurar_ids_serial_tablas_financieras(db, cursor)
             conn.commit()
         except Exception as serial_exc:
-            avisos.append("serial")
+            _registrar_aviso_init("serial", serial_exc)
             try:
                 conn.rollback()
             except Exception:
@@ -3492,7 +3558,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             db._migrar_grupo_madre_v1_si_procede(conn, cursor)
             conn.commit()
         except Exception as madre_schema_exc:
-            avisos.append("grupo_madre_v1")
+            _registrar_aviso_init("grupo_madre_v1", madre_schema_exc)
             try:
                 conn.rollback()
             except Exception:
@@ -3502,32 +3568,29 @@ def _init_postgres_schema_unlocked(db) -> bool:
             db._migrar_cp_auto_split_v1_si_procede(conn, cursor)
             conn.commit()
         except Exception as split_exc:
-            avisos.append("cp_auto_split")
+            _registrar_aviso_init("cp_auto_split", split_exc)
             try:
                 conn.rollback()
             except Exception:
                 pass
-            print(f"[RUANA][DB] Aviso cp_auto_split: {split_exc}")
         try:
             db._migrar_grupo_madre_v2_consolidar_si_procede(conn, cursor)
             conn.commit()
         except Exception as cons_exc:
-            avisos.append("consolidar_grupo_madre")
+            _registrar_aviso_init("consolidar_grupo_madre", cons_exc)
             try:
                 conn.rollback()
             except Exception:
                 pass
-            print(f"[RUANA][DB] Aviso consolidar grupo madre: {cons_exc}")
         try:
             db._migrar_territorio_directo_v1_si_procede(conn, cursor)
             conn.commit()
         except Exception as terr_exc:
-            avisos.append("territorio_directo")
+            _registrar_aviso_init("territorio_directo", terr_exc)
             try:
                 conn.rollback()
             except Exception:
                 pass
-            print(f"[RUANA][DB] Aviso territorio directo: {terr_exc}")
         db._migrar_estado_financiero(conn, cursor)
         db._migrar_financial_fase02(conn, cursor)
         db._migrar_financial_fase03(conn, cursor)
@@ -3554,6 +3617,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
         _log_schema_init_failed(e)
         return False
     finally:
+        _AVISOS_INIT.reset(token_avisos)
         if conn:
             conn.close()
 
