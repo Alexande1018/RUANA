@@ -1569,9 +1569,18 @@
                 this.submitBtn.textContent = 'Procesando...';
                 this.clearMessages();
 
-                // Enviar a backend SQLite
+                // Arranque en frío del servidor: Hosting corta a 60 s con un 502 aunque
+                // el alta pueda terminar después. Cortamos a los 45 s y, si se agota,
+                // hay 502/503/504 o el reintento dice que el email ya existe, avisamos
+                // de que el registro puede estar hecho (le llega el código por correo).
+                const REGISTRO_TIMEOUT_MS = 45000;
+                const controller = typeof AbortController === 'function' ? new AbortController() : null;
+                const timeoutId = controller ? setTimeout(() => controller.abort(), REGISTRO_TIMEOUT_MS) : null;
+                const intentoPrevioIncierto = this.registroIncierto === true;
+
                 fetch('/api/aliados/registrar', {
                     method: 'POST',
+                    signal: controller ? controller.signal : undefined,
                     headers: {
                         'Content-Type': 'application/json'
                     },
@@ -1591,8 +1600,22 @@
                         declara_mayoria_edad: true
                     })
                 })
-                .then(response => response.json().then(result => ({ response, result })))
+                .then(response => {
+                    if (timeoutId) clearTimeout(timeoutId);
+                    if (response.status === 502 || response.status === 503 || response.status === 504) {
+                        const err = new Error('registro_gateway_' + response.status);
+                        err.registroIncierto = true;
+                        throw err;
+                    }
+                    return response.json().then(result => ({ response, result }));
+                })
                 .then(({ response, result }) => {
+                    if (result.status !== 'success' && intentoPrevioIncierto
+                        && (result.code === 'email_duplicado' || result.code === 'telefono_duplicado')) {
+                        this.mostrarRegistroPosiblementeHecho();
+                        return;
+                    }
+                    this.registroIncierto = false;
                     if (result.status === 'success') {
                         // El servidor generó el código
                         const codigoAliado = result.codigo;
@@ -1632,11 +1655,27 @@
                     }
                 })
                 .catch(error => {
+                    if (timeoutId) clearTimeout(timeoutId);
                     console.error('Error:', error);
+                    const abortado = !!(error && error.name === 'AbortError');
+                    if (abortado || (error && error.registroIncierto)) {
+                        this.mostrarRegistroPosiblementeHecho();
+                        return;
+                    }
+                    // Fallo de red: el servidor pudo procesar el alta igualmente.
+                    this.registroIncierto = true;
                     this.showError('Error de conexión. Por favor intenta de nuevo.');
                     this.submitBtn.disabled = false;
                     this.submitBtn.textContent = 'Solicitar registro';
                 });
+            }
+
+            mostrarRegistroPosiblementeHecho() {
+                // El alta puede haberse completado en el servidor aunque aquí no llegara la respuesta.
+                this.registroIncierto = true;
+                this.showError('Puede que tu registro ya esté hecho: revisa tu correo, te llega tu código');
+                this.submitBtn.disabled = false;
+                this.submitBtn.textContent = 'Solicitar registro';
             }
                     
             generarCodigoAliado() {

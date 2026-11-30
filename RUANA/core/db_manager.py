@@ -75,11 +75,66 @@ class DBManager:
         if self.backend == "postgres":
             self._pg_pool = get_connection_pool(self.settings.database_url)
         
+        # Estado del init de esquema Postgres (para reintento y /api/health?db=1).
+        self.schema_init_result = None
+        self.schema_init_ms = None
+        self._schema_retry_at = None
+        self._schema_retry_backoff_s = 0.0
+        self._schema_retry_lock = threading.Lock()
+
         # Inicializar base de datos
         if self.backend == "sqlite":
             self._init_db()
         else:
-            self._init_postgres_schema()
+            self._ejecutar_init_postgres()
+
+    def _ejecutar_init_postgres(self):
+        """Init de esquema Postgres; si falla (p. ej. lock/statement timeout), el
+        worker sigue sirviendo y se reintenta en segundo plano más tarde."""
+        import time as _time
+
+        t0 = _time.monotonic()
+        try:
+            res = self._init_postgres_schema()
+        except Exception as exc:  # nunca tumbar el worker por el init
+            logging.getLogger("ruana.db.schema").warning(
+                "schema_init error=%s detalle=%s", type(exc).__name__, str(exc)[:200]
+            )
+            res = "failed"
+        self.schema_init_ms = int((_time.monotonic() - t0) * 1000)
+        self.schema_init_result = res
+        if res == "failed":
+            self._schema_retry_backoff_s = min(
+                max(self._schema_retry_backoff_s * 2, _schema_retry_base_s()), 900.0
+            )
+            self._schema_retry_at = _time.monotonic() + self._schema_retry_backoff_s
+            logging.getLogger("ruana.db.schema").warning(
+                "schema_init retry_programado en_s=%s", int(self._schema_retry_backoff_s)
+            )
+        else:
+            self._schema_retry_at = None
+        return res
+
+    def reintentar_init_esquema_si_procede(self) -> bool:
+        """Si el init falló, lo relanza en un hilo (sin bloquear la petición)."""
+        import time as _time
+
+        if self.backend != "postgres" or self._schema_retry_at is None:
+            return False
+        if _time.monotonic() < self._schema_retry_at:
+            return False
+        if not self._schema_retry_lock.acquire(blocking=False):
+            return False
+        self._schema_retry_at = None  # un solo reintento en vuelo
+
+        def _run():
+            try:
+                self._ejecutar_init_postgres()
+            finally:
+                self._schema_retry_lock.release()
+
+        threading.Thread(target=_run, name="ruana-schema-retry", daemon=True).start()
+        return True
 
     def _connect(self):
         """Open a database connection for the configured backend."""
@@ -2082,6 +2137,13 @@ class DBManager:
         """Fachada Campamento Base → admin_service.limpiar_bd."""
         return admin_service.limpiar_bd(self)
 
+def _schema_retry_base_s() -> float:
+    try:
+        return max(5.0, float(os.environ.get("RUANA_SCHEMA_RETRY_S", "60")))
+    except ValueError:
+        return 60.0
+
+
 # Instancia global (singleton)
 _db_instance: Optional[DBManager] = None
 _db_instance_lock = threading.RLock()
@@ -2093,4 +2155,11 @@ def get_db() -> DBManager:
         with _db_instance_lock:
             if _db_instance is None:
                 _db_instance = DBManager()
-    return _db_instance
+    inst = _db_instance
+    retry = getattr(inst, "reintentar_init_esquema_si_procede", None)
+    if retry is not None:
+        try:
+            retry()
+        except Exception:
+            pass
+    return inst

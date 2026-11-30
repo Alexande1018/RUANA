@@ -77,12 +77,29 @@ def get_filtros():
 def health():
     """
     GET /api/health
-    Verifica estado del servidor
+    Verifica estado del servidor. No toca la BD (keepalive de Cloud Scheduler).
+
+    GET /api/health?db=1 → además abre la BD del worker (dispara el init de
+    esquema si es la primera vez) y devuelve cómo fue: ``fast_path`` (marca al
+    día, 1 consulta) o el resultado del init completo. Para medir el arranque
+    en frío; no expone datos.
     """
-    return jsonify({
+    body = {
         'status': 'healthy',
         'timestamp': datetime.now().isoformat()
-    })
+    }
+    if str(request.args.get('db') or '').strip() in ('1', 'true'):
+        try:
+            db = get_db()
+            body['db'] = 'ok'
+            body['backend'] = getattr(db, 'backend', None)
+            body['schema_init'] = getattr(db, 'schema_init_result', None)
+            body['schema_init_ms'] = getattr(db, 'schema_init_ms', None)
+        except Exception as exc:
+            body['db'] = 'error'
+            body['db_error'] = type(exc).__name__
+            return jsonify(body), 503
+    return jsonify(body)
 
 @catalogo_bp.route('/api/grupos/especializaciones-disponibles', methods=['GET'])
 def get_especializaciones_disponibles():
