@@ -42,6 +42,7 @@ class FakeConn:
         self.closed = False
         self.tx_start = None
         self.pending_marker = None
+        self.set_locals = []
 
     def cursor(self):
         return FakeCursor(self)
@@ -80,6 +81,8 @@ class FakeCursor:
         self._row = None
         if s.startswith("SELECT set_config"):
             self._row = (params[0],)
+        elif s.startswith("SET LOCAL "):
+            self.conn.set_locals.append(s)
         elif s == "SELECT now()":
             self._row = (self.conn.tx_start,)
         elif s.startswith("SELECT pg_try_advisory_xact_lock"):

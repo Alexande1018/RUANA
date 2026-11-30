@@ -5,6 +5,8 @@ eventos_sistema; no borra logs de Cloud Logging.
 """
 from __future__ import annotations
 
+import base64
+import json
 from datetime import datetime, timedelta, timezone
 from itertools import islice
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -88,6 +90,8 @@ def normalizar_params(
     page_token: Optional[str] = None,
     insert_id: Optional[str] = None,
     incluir_stack: Any = None,
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
 ) -> Dict[str, Any]:
     sev = (severity or "ERROR").strip().upper()
     if sev not in _SEVERIDADES:
@@ -117,6 +121,23 @@ def normalizar_params(
         else:
             aliado = ident
 
+    # Ventana congelada: el token propio (rw1.) trae desde/hasta de la 1.ª página;
+    # si no, se aceptan como parámetros; si no, se calculan ahora (1.ª página).
+    token_gcp = (page_token or "").strip() or None
+    desde_dt = _parse_ts(desde, "desde")
+    hasta_dt = _parse_ts(hasta, "hasta")
+    if token_gcp and token_gcp.startswith(_TOKEN_PREFIX):
+        ventana = _decodificar_token(token_gcp)
+        token_gcp = ventana["t"]
+        desde_dt = _parse_ts(ventana["d"], "page_token")
+        hasta_dt = _parse_ts(ventana["h"], "page_token")
+    if hasta_dt is None:
+        hasta_dt = _ahora_utc().replace(microsecond=0)
+    if desde_dt is None:
+        desde_dt = hasta_dt - timedelta(hours=horas_n)
+    if desde_dt > hasta_dt:
+        raise ValueError("desde debe ser anterior a hasta")
+
     return {
         "severity": sev,
         "horas": horas_n,
@@ -124,10 +145,51 @@ def normalizar_params(
         "aliado_codigo": aliado,
         "contacto_id": contacto,
         "admin_codigo": admin,
-        "page_token": (page_token or "").strip() or None,
+        "page_token": token_gcp,
         "insert_id": (insert_id or "").strip() or None,
         "incluir_stack": _truthy(incluir_stack),
+        "desde": desde_dt,
+        "hasta": hasta_dt,
     }
+
+
+_TOKEN_PREFIX = "rw1."
+
+
+def _rfc3339(dt_value: datetime) -> str:
+    return dt_value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_ts(raw: Any, nombre: str) -> Optional[datetime]:
+    txt = str(raw or "").strip()
+    if not txt:
+        return None
+    try:
+        parsed = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{nombre} debe ser una fecha ISO 8601 (p. ej. 2026-11-30T08:00:00Z)") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def codificar_token(token_gcp: Optional[str], desde: datetime, hasta: datetime) -> Optional[str]:
+    """Token de página propio: token de Cloud Logging + ventana fija de la 1.ª página."""
+    if not token_gcp:
+        return None
+    raw = json.dumps({"t": token_gcp, "d": _rfc3339(desde), "h": _rfc3339(hasta)}, separators=(",", ":"))
+    return _TOKEN_PREFIX + base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def _decodificar_token(token: str) -> Dict[str, str]:
+    body = token[len(_TOKEN_PREFIX):]
+    try:
+        data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode())
+        if not all(isinstance(data.get(k), str) and data.get(k) for k in ("t", "d", "h")):
+            raise ValueError("incompleto")
+        return data
+    except Exception as exc:
+        raise ValueError("page_token no válido") from exc
 
 
 def construir_filtro(
@@ -140,9 +202,11 @@ def construir_filtro(
     admin_codigo: str = "",
     insert_id: Optional[str] = None,
     ahora: Optional[datetime] = None,
+    desde: Optional[datetime] = None,
+    hasta: Optional[datetime] = None,
 ) -> str:
-    since = (ahora or _ahora_utc()) - timedelta(hours=horas)
-    since_rfc = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since = desde or ((ahora or _ahora_utc()) - timedelta(hours=horas))
+    since_rfc = _rfc3339(since)
     if severity == "ERROR":
         sev_clause = "severity>=ERROR"
     elif severity == "WARNING":
@@ -155,6 +219,10 @@ def construir_filtro(
         sev_clause,
         f'timestamp>="{since_rfc}"',
     ]
+    if hasta is not None:
+        # Ventana cerrada: el filtro es idéntico en todas las páginas y el
+        # page_token de Cloud Logging sigue siendo válido.
+        parts.append(f'timestamp<="{_rfc3339(hasta)}"')
     if insert_id:
         parts.append(f'insertId="{_escape_filter_value(insert_id)}"')
     for field, value in (
@@ -465,6 +533,8 @@ def consultar_logs_errores(
     page_token: Optional[str] = None,
     insert_id: Optional[str] = None,
     incluir_stack: Any = None,
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
     list_entries_fn: Optional[ListEntriesFn] = None,
     project_id: Optional[str] = None,
     service_name: Optional[str] = None,
@@ -480,6 +550,8 @@ def consultar_logs_errores(
         page_token=page_token,
         insert_id=insert_id,
         incluir_stack=incluir_stack,
+        desde=desde,
+        hasta=hasta,
     )
     settings = get_settings()
     project = (project_id or "").strip() or getattr(settings, "firebase_project_id", None) or "ruana-4293f"
@@ -492,6 +564,8 @@ def consultar_logs_errores(
         contacto_id=params["contacto_id"],
         admin_codigo=params["admin_codigo"],
         insert_id=params["insert_id"],
+        desde=params["desde"],
+        hasta=params["hasta"],
     )
     fn = list_entries_fn or listar_entradas
     try:
@@ -513,10 +587,12 @@ def consultar_logs_errores(
     return {
         "status": "success",
         "entradas": [parsear_entrada(entry, incluir_stack=params["incluir_stack"]) for entry in entries],
-        "next_page_token": next_token or None,
+        "next_page_token": codificar_token(next_token, params["desde"], params["hasta"]),
         "filtro": {
             "severity": params["severity"],
             "horas": params["horas"],
+            "desde": _rfc3339(params["desde"]),
+            "hasta": _rfc3339(params["hasta"]),
             "limite": params["limite"],
             "aliado_codigo": params["aliado_codigo"] or None,
             "contacto_id": params["contacto_id"] or None,

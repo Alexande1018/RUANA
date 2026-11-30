@@ -72,7 +72,9 @@ def test_logs_errores_parsea_extra_desde_cloud_logging(client, session_headers, 
     assert resp.status_code == 200
     data = resp.get_json()
     assert data["status"] == "success"
-    assert data["next_page_token"] == "next-token"
+    # Token propio: envuelve el de Cloud Logging + la ventana fija (paginación estable).
+    assert data["next_page_token"].startswith("rw1.")
+    assert cls._decodificar_token(data["next_page_token"])["t"] == "next-token"
     item = data["entradas"][0]
     assert item["extra"]["aliado_codigo"] == "A1001"
     assert item["extra"]["contacto_id"] == 44
@@ -257,3 +259,72 @@ def test_logs_errores_permiso_logging_viewer(client, session_headers, monkeypatc
     data = resp.get_json()
     assert data["code"] == "logging_viewer_missing"
     assert "logging.viewer" in data["message"]
+
+
+def test_paginacion_reutiliza_el_mismo_filtro_entre_paginas(monkeypatch):
+    """El page_token de Cloud Logging exige el mismo filtro: la ventana se congela."""
+    from datetime import timedelta
+
+    vistos = []
+
+    def fake_listar(*, project_id, filtro, page_size, page_token):
+        vistos.append((filtro, page_token))
+        return [_entrada_score()], ("gcp-2" if page_token is None else None)
+
+    ahora = [datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)]
+    monkeypatch.setattr(cls, "_ahora_utc", lambda: ahora[0])
+
+    p1 = cls.consultar_logs_errores(severity="WARNING", horas=2, list_entries_fn=fake_listar)
+    assert p1["filtro"]["desde"] == "2026-11-30T06:00:00Z"
+    assert p1["filtro"]["hasta"] == "2026-11-30T08:00:00Z"
+    token = p1["next_page_token"]
+    assert token and token.startswith("rw1.")
+
+    ahora[0] = ahora[0] + timedelta(minutes=3)  # la 2.ª página llega más tarde
+    p2 = cls.consultar_logs_errores(severity="WARNING", horas=2, page_token=token, list_entries_fn=fake_listar)
+
+    assert vistos[0][0] == vistos[1][0]  # filtro idéntico
+    assert 'timestamp>="2026-11-30T06:00:00Z"' in vistos[0][0]
+    assert 'timestamp<="2026-11-30T08:00:00Z"' in vistos[0][0]
+    assert vistos[1][1] == "gcp-2"  # al API va el token original de Cloud Logging
+    assert p2["next_page_token"] is None
+    assert p2["filtro"]["desde"] == p1["filtro"]["desde"]
+
+
+def test_paginacion_acepta_desde_hasta_explicitos(monkeypatch):
+    vistos = []
+
+    def fake_listar(*, project_id, filtro, page_size, page_token):
+        vistos.append(filtro)
+        return [], None
+
+    cls.consultar_logs_errores(
+        desde="2026-11-30T07:00:00Z", hasta="2026-11-30T08:30:00+00:00", list_entries_fn=fake_listar
+    )
+    assert 'timestamp>="2026-11-30T07:00:00Z"' in vistos[0]
+    assert 'timestamp<="2026-11-30T08:30:00Z"' in vistos[0]
+
+
+def test_paginacion_token_invalido_es_400(client, session_headers):
+    headers = session_headers("admin", "ADMIN001", permisos=["leer"])
+    resp = client.get("/api/admin/logs/errores?page_token=rw1.basura", headers=headers)
+    assert resp.status_code == 400
+
+
+def test_paginacion_http_dos_paginas_mismo_filtro(client, session_headers, monkeypatch):
+    vistos = []
+
+    def fake_listar(*, project_id, filtro, page_size, page_token):
+        vistos.append((filtro, page_token))
+        return [_entrada_score()], ("gcp-2" if page_token is None else None)
+
+    monkeypatch.setattr(cls, "listar_entradas", fake_listar)
+    headers = session_headers("admin", "ADMIN001", permisos=["leer"])
+    d1 = client.get("/api/admin/logs/errores?severity=WARNING&horas=24", headers=headers).get_json()
+    d2 = client.get(
+        "/api/admin/logs/errores?severity=WARNING&horas=24&page_token=" + d1["next_page_token"],
+        headers=headers,
+    ).get_json()
+    assert d2["status"] == "success"
+    assert vistos[0][0] == vistos[1][0]
+    assert vistos[1][1] == "gcp-2"

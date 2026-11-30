@@ -105,6 +105,8 @@ def admin_logs_errores():
             page_token=args.get("page_token") or args.get("cursor"),
             insert_id=args.get("insert_id"),
             incluir_stack=args.get("incluir_stack"),
+            desde=args.get("desde"),
+            hasta=args.get("hasta"),
         )
     except ValueError as e:
         return jsonify({"status": "error", "message": str(e)}), 400

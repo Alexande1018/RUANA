@@ -12,6 +12,8 @@ import json
 import logging
 import sqlite3
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from datetime import datetime, timedelta
@@ -1405,9 +1407,6 @@ def _migrar_stripe_pagos(db, conn, cursor) -> None:
 
 def _migrar_estado_financiero(db, conn, cursor) -> None:
     """Columnas y backfill para máquina de estados financiera (FASE 01)."""
-    from core.financial.mapeo_legacy import inferir_estado_financiero_desde_legacy
-    from core.financial.state_machine import FinancialStateMachine
-
     columnas_contacto = _repo.columnas_tabla(cursor, "contactos_ruana")
     nuevas_columnas = [
         ("estado_financiero", "TEXT"),
@@ -1431,6 +1430,19 @@ def _migrar_estado_financiero(db, conn, cursor) -> None:
         CREATE INDEX IF NOT EXISTS idx_financial_idempotency_contacto
         ON financial_idempotency_keys(contacto_id)
     """)
+
+    _backfill_estado_financiero(cursor)
+
+
+def _backfill_estado_financiero(cursor) -> None:
+    """Backfill idempotente de estado_financiero (filas nuevas lo traen NULL).
+
+    Extraído tal cual de _migrar_estado_financiero: el init completo lo sigue
+    ejecutando igual, y el arranque rápido (marca de esquema al día) lo lanza en
+    segundo plano para no perder este mantenimiento que antes hacía cada arranque.
+    """
+    from core.financial.mapeo_legacy import inferir_estado_financiero_desde_legacy
+    from core.financial.state_machine import FinancialStateMachine
 
     sm = FinancialStateMachine()
     cursor.execute(
@@ -1758,6 +1770,11 @@ def _migrar_financial_fase04_conflicts(db, conn, cursor) -> None:
         CREATE INDEX IF NOT EXISTS idx_pc_responsable ON payment_conflicts(responsable_codigo)
     """)
 
+    _backfill_payment_conflicts(cursor)
+
+
+def _backfill_payment_conflicts(cursor) -> None:
+    """Backfill idempotente de columnas FASE 04 (extraído tal cual, ver arriba)."""
     _repo.execute(cursor, """
         UPDATE payment_conflicts SET estado_conflicto = 'ABIERTO'
         WHERE estado_conflicto IS NULL AND estado = 'PENDIENTE_PRUEBA'
@@ -3191,25 +3208,218 @@ def _asegurar_tabla_migraciones(db, cursor) -> None:
     )
 
 
+# Memo por proceso: (database_url, versión) ya verificados en este worker.
+_SCHEMA_OK_PROCESO: set = set()
+_SCHEMA_OK_LOCK = threading.Lock()
+# Resultados que dejan el esquema usable (no se reintenta en este proceso).
+SCHEMA_INIT_RESULTADOS_OK = frozenset({"fast_path", "migrated", "migrated_without_lock", "skipped", "partial"})
+
+
+def _log_schema_init(evento: str, level: int = logging.INFO, **extra: Any) -> None:
+    """Línea estable ``schema_init <evento> k=v …`` (Cloud Logging / visor admin)."""
+    kv = " ".join(f"{k}={v}" for k, v in extra.items())
+    line = f"schema_init {evento} {kv}".strip()
+    try:
+        _schema_logger.log(level, line)
+    except Exception:
+        pass
+    print(f"[RUANA][DB] {line}")
+
+
+def _forzar_init_completo() -> bool:
+    return str(os.environ.get("RUANA_SCHEMA_FORCE_FULL_INIT") or "").strip().lower() in {"1", "true", "yes", "si", "sí"}
+
+
+def _leer_marca_esquema(db) -> Optional[str]:
+    """Lee la versión de ``ruana_schema_init_marker`` con 1 consulta (conexión del pool)."""
+    from core.schema_lock import leer_version_marca
+
+    conn = db._connect()
+    try:
+        raw = getattr(conn, "_conn", None)
+        # Conexión psycopg cruda: 1 sola sentencia (sin SAVEPOINT por sentencia).
+        cur = raw.cursor() if raw is not None and hasattr(raw, "cursor") else conn.cursor()
+        return leer_version_marca(cur)
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _init_postgres_schema(db):
     """Crea tablas/migraciones pendientes en Supabase/Postgres al arrancar.
 
-    Serializado entre instancias/workers con un advisory lock de Postgres
-    (core.schema_lock): evita los deadlocks de migraciones concurrentes.
+    Arranque rápido: si ``ruana_schema_init_marker`` ya tiene la versión del
+    código (``schema_lock.schema_version()``), se omite el init (1 consulta en
+    vez de ~317). Si la versión difiere, falta la marca o la consulta falla, se
+    hace el init completo serializado con el advisory lock (core.schema_lock),
+    que evita los deadlocks de migraciones concurrentes y regraba la marca.
     """
+    from core import schema_lock
     from core.schema_lock import run_with_schema_lock
 
     database_url = getattr(getattr(db, "settings", None), "database_url", None)
     if not database_url:
         return _init_postgres_schema_unlocked(db)
-    return run_with_schema_lock(database_url, lambda: _init_postgres_schema_unlocked(db))
+
+    version = schema_lock.schema_version()
+    memo = (str(database_url), version)
+    if memo in _SCHEMA_OK_PROCESO:
+        return "fast_path"
+
+    t0 = time.monotonic()
+    marca: Optional[str] = None
+    motivo = "forzado" if _forzar_init_completo() else "sin_marca"
+    if motivo != "forzado":
+        try:
+            marca = _leer_marca_esquema(db)
+        except Exception as exc:
+            motivo = "error_marca"
+            _log_schema_init(
+                "marker_check_failed", logging.WARNING,
+                error=type(exc).__name__, detalle=str(exc)[:200].replace(" ", "_"),
+            )
+        else:
+            if marca == version:
+                with _SCHEMA_OK_LOCK:
+                    _SCHEMA_OK_PROCESO.add(memo)
+                _log_schema_init("fast_path", version=version, ms=int((time.monotonic() - t0) * 1000))
+                _lanzar_backfills_recurrentes(db)
+                return "fast_path"
+            if marca is not None:
+                motivo = "version_distinta"
+
+    resultado = run_with_schema_lock(
+        database_url, lambda: _init_postgres_schema_unlocked(db), version=version
+    )
+    ok = resultado in SCHEMA_INIT_RESULTADOS_OK
+    if ok:
+        with _SCHEMA_OK_LOCK:
+            _SCHEMA_OK_PROCESO.add(memo)
+    _log_schema_init(
+        "full",
+        logging.WARNING if resultado != "migrated" else logging.INFO,
+        result=resultado, motivo=motivo, version=version, marca=marca or "-",
+        ms=int((time.monotonic() - t0) * 1000),
+    )
+    return resultado
+
+
+def _lanzar_backfills_recurrentes(db) -> None:
+    """Mantenimiento idempotente que antes corría en cada arranque, en segundo plano.
+
+    No bloquea la petición que dispara el arranque. Solo backfills de filas con
+    columnas vacías (estado_financiero, payment_conflicts FASE 04); sin DDL.
+    """
+    if str(os.environ.get("RUANA_SCHEMA_BACKFILL_ARRANQUE", "1")).strip().lower() in {"0", "false", "no"}:
+        return
+
+    def _run():
+        conn = None
+        try:
+            conn = _ConexionTimeoutsLocales(db._connect())
+            cursor = conn.cursor()
+            _backfill_estado_financiero(cursor)
+            _backfill_payment_conflicts(cursor)
+            conn.commit()
+        except Exception as exc:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            _log_schema_init("backfill_failed", logging.WARNING, error=type(exc).__name__)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    threading.Thread(target=_run, name="ruana-schema-backfill", daemon=True).start()
+
+
+class _CursorTimeoutsLocales:
+    """Cursor que aplica los SET LOCAL pendientes antes de cada sentencia."""
+
+    def __init__(self, owner: "_ConexionTimeoutsLocales", inner: Any):
+        self._owner = owner
+        self._inner = inner
+
+    def execute(self, *args, **kwargs):
+        self._owner._asegurar_timeouts()
+        return self._inner.execute(*args, **kwargs)
+
+    def executemany(self, *args, **kwargs):
+        self._owner._asegurar_timeouts()
+        return self._inner.executemany(*args, **kwargs)
+
+    def __iter__(self):
+        return iter(self._inner)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+class _ConexionTimeoutsLocales:
+    """Envuelve la conexión del init: ``SET LOCAL lock_timeout/statement_timeout``
+    al empezar CADA transacción (tras commit/rollback se vuelve a aplicar).
+
+    SET LOCAL y no SET: el pooler de Supabase está en modo transacción, un SET de
+    sesión se quedaría en una conexión de servidor que luego usa otra petición.
+    """
+
+    def __init__(self, conn: Any):
+        self._conn_inner = conn
+        self._timeouts_pendientes = True
+
+    def _asegurar_timeouts(self) -> None:
+        if not self._timeouts_pendientes:
+            return
+        self._timeouts_pendientes = False
+        from core.schema_lock import sql_timeouts_locales
+
+        raw = getattr(self._conn_inner, "_conn", None)
+        try:
+            if raw is not None and hasattr(raw, "execute"):
+                raw.execute(sql_timeouts_locales())  # 1 viaje: 2 SET LOCAL
+            else:
+                cur = self._conn_inner.cursor()
+                for stmt in sql_timeouts_locales().split("; "):
+                    cur.execute(stmt)
+        except Exception as exc:
+            _log_schema_init("set_timeouts_failed", logging.WARNING, error=type(exc).__name__)
+
+    def cursor(self):
+        return _CursorTimeoutsLocales(self, self._conn_inner.cursor())
+
+    def commit(self):
+        try:
+            return self._conn_inner.commit()
+        finally:
+            self._timeouts_pendientes = True
+
+    def rollback(self):
+        try:
+            return self._conn_inner.rollback()
+        finally:
+            self._timeouts_pendientes = True
+
+    def close(self):
+        return self._conn_inner.close()
+
+    def __getattr__(self, name):
+        return getattr(self._conn_inner, name)
 
 
 def _init_postgres_schema_unlocked(db) -> bool:
-    """Cuerpo original del init de esquema Postgres (sin lock). True si terminó bien."""
+    """Init de esquema Postgres (sin lock). True = completo; "partial" = algún paso
+    aislado falló (sin marca: se reintenta en el próximo arranque); False = falló."""
     conn = None
+    avisos: List[str] = []
     try:
-        conn = db._connect()
+        conn = _ConexionTimeoutsLocales(db._connect())  # SET LOCAL 5s/30s por transacción
         cursor = conn.cursor()
         # SERIAL en tablas financieras primero (commit aislado): si el resto del init
         # falla, liberar pago no queda bloqueado por id NULL en financial_transfers.
@@ -3217,6 +3427,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             _asegurar_ids_serial_tablas_financieras(db, cursor)
             conn.commit()
         except Exception as serial_exc:
+            avisos.append("serial")
             try:
                 conn.rollback()
             except Exception:
@@ -3281,6 +3492,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             db._migrar_grupo_madre_v1_si_procede(conn, cursor)
             conn.commit()
         except Exception as madre_schema_exc:
+            avisos.append("grupo_madre_v1")
             try:
                 conn.rollback()
             except Exception:
@@ -3290,6 +3502,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             db._migrar_cp_auto_split_v1_si_procede(conn, cursor)
             conn.commit()
         except Exception as split_exc:
+            avisos.append("cp_auto_split")
             try:
                 conn.rollback()
             except Exception:
@@ -3299,6 +3512,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             db._migrar_grupo_madre_v2_consolidar_si_procede(conn, cursor)
             conn.commit()
         except Exception as cons_exc:
+            avisos.append("consolidar_grupo_madre")
             try:
                 conn.rollback()
             except Exception:
@@ -3308,6 +3522,7 @@ def _init_postgres_schema_unlocked(db) -> bool:
             db._migrar_territorio_directo_v1_si_procede(conn, cursor)
             conn.commit()
         except Exception as terr_exc:
+            avisos.append("territorio_directo")
             try:
                 conn.rollback()
             except Exception:
@@ -3331,6 +3546,9 @@ def _init_postgres_schema_unlocked(db) -> bool:
         _asegurar_ids_serial_tablas_financieras(db, cursor)
         conn.commit()
         print("[RUANA][DB] Esquema Postgres verificado (core + triggers ledger FASE 13A)")
+        if avisos:
+            _log_schema_init("partial", logging.WARNING, pasos=",".join(avisos))
+            return "partial"
         return True
     except Exception as e:
         _log_schema_init_failed(e)
