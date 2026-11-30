@@ -55,7 +55,6 @@ _COLUMNA_FECHA = {
 TIPO_NOTIFICACION = "encargo_externo_asignado"
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-_CP_RE = re.compile(r"^\d{5}$")
 
 _COLUMNAS = (
     "id, aliado_codigo, cliente_nombre, cliente_telefono, cliente_email, "
@@ -253,7 +252,8 @@ def validar_datos(data: Dict[str, Any]) -> Dict[str, Any]:
     nombre = _limpiar(data.get("cliente_nombre"), 120)
     telefono = _normalizar_telefono(data.get("cliente_telefono"))
     email = _limpiar(data.get("cliente_email"), 160).lower()
-    cp = _limpiar(data.get("codigo_postal"), 10)
+    from core.services.codigo_postal import validar_codigo_postal_es
+    cp, cp_err = validar_codigo_postal_es(data.get("codigo_postal"), obligatorio=True)
     descripcion = _limpiar(data.get("descripcion"), 2000)
     origen = _limpiar(data.get("origen_anuncio"), 120)
     precio, error_precio = _parse_precio(data.get("precio_orientativo"))
@@ -268,8 +268,8 @@ def validar_datos(data: Dict[str, Any]) -> Dict[str, Any]:
         return {"error": "El teléfono del cliente no es válido."}
     if email and not _EMAIL_RE.match(email):
         return {"error": "El email del cliente no es válido."}
-    if not _CP_RE.match(cp):
-        return {"error": "El código postal debe tener 5 cifras."}
+    if cp_err:
+        return {"error": cp_err}
     if not descripcion:
         return {"error": "Describe brevemente el encargo."}
     if error_precio:

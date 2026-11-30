@@ -101,6 +101,16 @@
       if (msg) { msg.style.color = '#f87171'; msg.textContent = 'Pon al menos un teléfono o un email del cliente.'; }
       return;
     }
+    var cpApi = global.RuanaCodigoPostal;
+    if (cpApi && cpApi.validarFormato) {
+      var formatoCp = cpApi.validarFormato(datos.codigo_postal);
+      if (!formatoCp.ok) {
+        if (msg) { msg.style.color = '#f87171'; msg.textContent = formatoCp.message; }
+        return;
+      }
+      datos.codigo_postal = formatoCp.cp;
+    }
+    var enviar = function () {
     if (btn) btn.disabled = true;
     if (msg) { msg.style.color = '#999'; msg.textContent = 'Guardando…'; }
     fetch('/api/admin/encargos-externos', {
@@ -125,6 +135,19 @@
         if (msg) { msg.style.color = '#f87171'; msg.textContent = 'Error de conexión. Inténtalo de nuevo.'; }
       })
       .then(function () { if (btn) btn.disabled = false; });
+    };
+    if (cpApi && cpApi.validarEnServidor) {
+      cpApi.validarEnServidor(datos.codigo_postal).then(function (remoto) {
+        if (!remoto.ok) {
+          if (msg) { msg.style.color = '#f87171'; msg.textContent = remoto.message; }
+          return;
+        }
+        datos.codigo_postal = remoto.cp;
+        enviar();
+      });
+      return;
+    }
+    enviar();
   }
 
   function init() {

@@ -1,6 +1,6 @@
 """Operaciones admin no destructivas sobre un aliado (24 nov 2026).
 
-* ``corregir_codigo_postal``: cambia solo el CP (5 dígitos) y resincroniza redes.
+* ``corregir_codigo_postal``: cambia solo el CP (español real) y resincroniza redes.
 * ``dar_de_baja``: estado -> 'inactivo' (no borra datos ni libera código), lo saca
   de las redes (Red Centro y regionales) y marca su solicitud de baja como completada.
 * ``reactivar``: deshace la baja (solo desde 'inactivo').
@@ -8,13 +8,11 @@
 from __future__ import annotations
 
 import logging
-import re
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-_CP_RE = re.compile(r"^\d{5}$")
 ESTADO_BAJA = "inactivo"
 
 
@@ -53,11 +51,12 @@ def _evento(db, cursor, tipo: str, descripcion: str, admin_codigo: Optional[str]
 
 def corregir_codigo_postal(db, codigo: str, codigo_postal: str, admin_codigo: Optional[str] = None) -> Dict[str, Any]:
     codigo = (codigo or "").strip()
-    cp = (codigo_postal or "").strip()
+    from core.services.codigo_postal import validar_codigo_postal_es
+    cp, cp_err = validar_codigo_postal_es(codigo_postal, obligatorio=True)
     if not codigo:
         return {"status": "error", "message": "Código de aliado obligatorio"}
-    if not _CP_RE.match(cp):
-        return {"status": "error", "message": "El código postal debe tener 5 dígitos"}
+    if cp_err:
+        return {"status": "error", "message": cp_err}
     with db._lock:
         conn = db._connect()
         try:
