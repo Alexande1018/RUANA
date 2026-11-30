@@ -1013,6 +1013,30 @@ def admin_reactivar_aliado(codigo):
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
 
+@admin_bp.route('/api/admin/aliados/<codigo>/score-ajuste', methods=['POST'])
+@require_admin_escritura
+def admin_score_ajuste_aliado(codigo):
+    """POST /api/admin/aliados/<codigo>/score-ajuste
+    Body: { "score_objetivo": int, "motivo": str, "dry_run": bool (por defecto true) }.
+    Solo sube; un único movimiento en el historial; sin tope diario; sin notificar al aliado.
+    """
+    from core.services import score_ajuste_admin_service as svc
+    data = request.get_json(silent=True)
+    try:
+        payload = svc.validar_payload(data)
+        result = svc.ajustar_score_admin(
+            get_db(), codigo, payload['score_objetivo'], payload['motivo'],
+            admin_codigo=_admin_codigo() or None, dry_run=payload['dry_run'],
+        )
+        return jsonify(result), 200
+    except svc.AjusteScoreError as e:
+        return jsonify({'status': 'error', 'error': e.code, 'message': str(e)}), e.http
+    except Exception:
+        logging.getLogger(__name__).exception('[RUANA][SCORE_AJUSTE_ADMIN] Fallo en %s', codigo)
+        return jsonify({'status': 'error', 'error': 'error_interno',
+                        'message': 'No se pudo ajustar el score; no se ha cambiado nada.'}), 500
+
+
 @admin_bp.route('/api/admin/activar-aliado', methods=['POST'])
 @require_admin_escritura
 def admin_activar_aliado():

@@ -116,6 +116,7 @@ def _traducir_motivo(motivo: str) -> str:
         ("chat_agotado_sin_resultado", "una conversación se agotó sin cerrar el resultado"),
         ("disputa_perdida", "una disputa de importe se resolvió en contra"),
         ("comprobante_apoyo_3d", "el comprobante del apoyo llegó con retraso"),
+        ("ajuste_admin", "un ajuste manual del equipo RUANA"),
     ]
     for prefijo, frase in tabla:
         if clave.startswith(prefijo):

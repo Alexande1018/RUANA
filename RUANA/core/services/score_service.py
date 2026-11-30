@@ -95,9 +95,15 @@ def aplicar_cambio_score(
     delta: int,
     motivo: str = "",
     repo: Optional[ScoreRepo] = None,
+    respetar_tope_diario: bool = True,
+    notificar: bool = True,
 ) -> Dict[str, Any]:
     """
     Aplica un cambio de score en el cursor dado (sin commit ni side-effects externos).
+
+    ``respetar_tope_diario=False`` y ``notificar=False`` solo los usa el ajuste
+    manual de admin (``ajustar_score_admin``); todas las reglas automáticas
+    llaman con los valores por defecto y siguen con el tope ±10/día.
 
     Returns:
         Dict con status, aplicado, score_final y, si hubo cambio o no-op con aliado,
@@ -114,8 +120,11 @@ def aplicar_cambio_score(
             "message": f"Aliado {codigo_aliado} no encontrado",
         }
 
-    delta_hoy = repo.delta_score_hoy(cursor, codigo_aliado)
-    delta_aplicar = calcular_delta_aplicar(delta, delta_hoy)
+    if respetar_tope_diario:
+        delta_hoy = repo.delta_score_hoy(cursor, codigo_aliado)
+        delta_aplicar = calcular_delta_aplicar(delta, delta_hoy)
+    else:
+        delta_aplicar = delta
     score_nuevo, delta_real = calcular_score_nuevo(score_actual, delta_aplicar)
 
     if delta_real == 0:
@@ -128,22 +137,24 @@ def aplicar_cambio_score(
 
     movimiento_id = repo.insertar_movimiento(cursor, codigo_aliado, delta_real, motivo)
     repo.actualizar_score_aliado(cursor, codigo_aliado, score_nuevo)
-    repo.registrar_notificacion_cambio_score(
-        cursor=cursor,
-        codigo_aliado=codigo_aliado,
-        delta_real=delta_real,
-        score_nuevo=score_nuevo,
-        motivo=motivo,
-        movimiento_id=movimiento_id,
-    )
-    _notificar_grupo_cambio_score(
-        cursor, codigo_aliado, delta_real, movimiento_id
-    )
+    if notificar:
+        repo.registrar_notificacion_cambio_score(
+            cursor=cursor,
+            codigo_aliado=codigo_aliado,
+            delta_real=delta_real,
+            score_nuevo=score_nuevo,
+            motivo=motivo,
+            movimiento_id=movimiento_id,
+        )
+        _notificar_grupo_cambio_score(
+            cursor, codigo_aliado, delta_real, movimiento_id
+        )
     return {
         "status": "success",
         "aplicado": delta_real,
         "score_final": score_nuevo,
         "score_anterior": score_actual,
+        "movimiento_id": movimiento_id,
     }
 
 
