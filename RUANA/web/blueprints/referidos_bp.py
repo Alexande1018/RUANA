@@ -271,9 +271,11 @@ def admin_referidos_cambios():
     try:
         desde = (request.args.get("desde") or "").strip()
         db = get_db()
-        cambios = referido_service.listar_referidos_desde(db, desde)
-        raices = referido_service.listar_nodos_raiz_referidos(db)
-        resumen = referido_service.obtener_resumen_referidos_red(db)
+        # Una sola sincronización por petición (antes eran 3 y la ruta pasaba de 90 s).
+        db.sincronizar_referidos_completo()
+        cambios = referido_service.listar_referidos_desde(db, desde, sincronizar=False)
+        raices = referido_service.listar_nodos_raiz_referidos(db, sincronizar=False)
+        resumen = referido_service.obtener_resumen_referidos_red(db, sincronizar=False)
         return jsonify({
             "status": "success",
             "cambios": cambios,

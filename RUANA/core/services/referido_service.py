@@ -613,9 +613,12 @@ def _resolver_raices_referidos(
     return raices
 
 
-def listar_nodos_raiz_referidos(db, incluir_pendientes: bool = False) -> List[Dict[str, Any]]:
+def listar_nodos_raiz_referidos(
+    db, incluir_pendientes: bool = False, sincronizar: bool = True
+) -> List[Dict[str, Any]]:
     """Nodos raíz de la red (invitadores que no fueron referidos)."""
-    db.sincronizar_referidos_completo()
+    if sincronizar:
+        db.sincronizar_referidos_completo()
     grafo = _cargar_grafo_referidos_red(db, incluir_pendientes)
     raices = _resolver_raices_referidos(db, grafo, incluir_pendientes)
     nodos: List[Dict[str, Any]] = []
@@ -716,9 +719,10 @@ def sincronizar_referidos_invitaciones_oficio_usadas(db) -> int:
             sincronizados += 1
     return sincronizados
 
-def obtener_resumen_referidos_red(db) -> Dict[str, int]:
+def obtener_resumen_referidos_red(db, sincronizar: bool = True) -> Dict[str, int]:
     """Resumen de la red: nodos vinculados vs aliados activos fuera de la red."""
-    db.sincronizar_referidos_completo()
+    if sincronizar:
+        db.sincronizar_referidos_completo()
     with db._lock:
         conn = None
         try:
@@ -740,9 +744,10 @@ def obtener_resumen_referidos_red(db) -> Dict[str, int]:
             if conn:
                 conn.close()
 
-def listar_referidos_desde(db, desde: str) -> List[Dict[str, Any]]:
+def listar_referidos_desde(db, desde: str, sincronizar: bool = True) -> List[Dict[str, Any]]:
     """Referidos registrados después de un timestamp ISO (para actualización en vivo del árbol)."""
-    db.sincronizar_referidos_completo()
+    if sincronizar:
+        db.sincronizar_referidos_completo()
     desde = (desde or '').strip()
     with db._lock:
         conn = None

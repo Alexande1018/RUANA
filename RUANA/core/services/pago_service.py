@@ -1144,6 +1144,9 @@ def sincronizar_estado_stripe_profesional(db, codigo_profesional: str) -> Dict[s
                 "stripe_pago_listo": charges,
                 "stripe_account_id": account_id,
                 "stripe_charges_enabled": 1 if charges else 0,
+                "stripe_payouts_enabled": 1 if payouts else 0,
+                "stripe_details_submitted": 1 if details else 0,
+                **_requisitos_pendientes_stripe(account),
             }
         except Exception as e:
             logger.error(
@@ -1161,6 +1164,82 @@ def sincronizar_estado_stripe_profesional(db, codigo_profesional: str) -> Dict[s
         finally:
             if conn:
                 conn.close()
+
+
+def _requisitos_pendientes_stripe(account: Dict[str, Any]) -> Dict[str, Any]:
+    """Qué le falta a la cuenta Connect (solo nombres de campo de Stripe, sin datos personales)."""
+    req = account.get("requirements") or {}
+    try:
+        req = dict(req)
+    except (TypeError, ValueError):
+        req = {}
+    pendientes = sorted({
+        str(x) for key in ("currently_due", "past_due")
+        for x in (req.get(key) or []) if x
+    })
+    return {
+        "stripe_disabled_reason": str(req.get("disabled_reason") or ""),
+        "stripe_requisitos_pendientes": pendientes,
+    }
+
+
+def sincronizar_estado_stripe_todos(db) -> Dict[str, Any]:
+    """Admin: refresca desde Stripe los flags de todos los aliados con cuenta Connect.
+
+    Solo lee Stripe y actualiza los flags espejo (charges/payouts/details); no crea
+    cuentas ni enlaces. Útil si el webhook account.updated no llega.
+    """
+    if not stripe_habilitado_global():
+        return {"status": "skipped", "message": "Pagos Stripe no habilitados", "aliados": []}
+    with db._lock:
+        conn = None
+        try:
+            conn = db._connect()
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
+            filas = [dict(r) for r in _repo.listar_aliados_stripe_onboarding(cursor)]
+        finally:
+            if conn:
+                conn.close()
+    resultado = []
+    cambiados = 0
+    for fila in filas:
+        codigo = str(fila.get("codigo") or "").strip()
+        if not codigo or not (fila.get("stripe_account_id") or "").strip():
+            continue
+        antes = (
+            int(fila.get("stripe_charges_enabled") or 0),
+            int(fila.get("stripe_payouts_enabled") or 0),
+            int(fila.get("stripe_onboarding_completo") or 0),
+        )
+        sync = sincronizar_estado_stripe_profesional(db, codigo)
+        item = {"codigo": codigo, "nombre": fila.get("nombre"), "status": sync.get("status")}
+        if sync.get("status") == "success":
+            despues = (
+                int(sync.get("stripe_charges_enabled") or 0),
+                int(sync.get("stripe_payouts_enabled") or 0),
+                int(sync.get("stripe_details_submitted") or 0),
+            )
+            if despues != antes:
+                cambiados += 1
+            item.update({
+                "stripe_pago_listo": bool(sync.get("stripe_pago_listo")),
+                "stripe_details_submitted": despues[2],
+                "stripe_payouts_enabled": despues[1],
+                "stripe_disabled_reason": sync.get("stripe_disabled_reason") or "",
+                "stripe_requisitos_pendientes": sync.get("stripe_requisitos_pendientes") or [],
+                "cambiado": despues != antes,
+            })
+        else:
+            item["message"] = str(sync.get("message") or "")[:200]
+        resultado.append(item)
+    return {
+        "status": "success",
+        "total": len(resultado),
+        "listos": sum(1 for x in resultado if x.get("stripe_pago_listo")),
+        "cambiados": cambiados,
+        "aliados": resultado,
+    }
 
 
 def puede_usar_stripe_para_contacto(db, contacto: Dict[str, Any]) -> bool:
