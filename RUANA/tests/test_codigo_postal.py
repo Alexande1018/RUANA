@@ -191,3 +191,13 @@ def test_resolver_cp_marca_valido_e_invalido(client):
     data_ko = ko.get_json()
     assert data_ko["valido"] is False
     assert data_ko["message"] == MENSAJE_CP_INEXISTENTE
+
+
+def test_register_html_no_reasigna_const_codigo_postal():
+    """Regresión #303: `codigoPostal` se reasigna tras validar; no puede ser const."""
+    from pathlib import Path
+    import re
+
+    html = (Path(__file__).resolve().parents[1] / "web" / "register.html").read_text(encoding="utf-8")
+    assert "const codigoPostal =" not in html
+    assert re.search(r"let codigoPostal = document\.getElementById\('codigo-postal'\)", html)
