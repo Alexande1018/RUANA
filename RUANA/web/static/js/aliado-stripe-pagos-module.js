@@ -286,11 +286,27 @@
       credentials: 'include',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
     });
-    const data = await resp.json();
-    if (data.status !== 'success' || !data.onboarding_url) {
-      throw new Error(data.message || 'No se pudo iniciar onboarding Stripe');
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch (_) {
+      data = null;
+    }
+    if (!data || data.status !== 'success' || !data.onboarding_url) {
+      throw new Error((data && data.message)
+        || 'No se pudo abrir el alta de cobros. Vuelve a entrar en tu panel e inténtalo de nuevo.');
     }
     global.location.href = data.onboarding_url;
+  }
+
+  function _avisar(tipo, texto) {
+    const ui = global.RuanaUI;
+    if (ui && typeof ui[tipo] === 'function') {
+      if (tipo === 'success') ui.success(texto);
+      else ui[tipo]('', texto);
+    } else {
+      alert(texto);
+    }
   }
 
   function _buildOnboardingMarkup(conectado) {
@@ -379,21 +395,35 @@
     global.history.replaceState({}, '', newUrl);
 
     if (onboarding === 'done') {
-      refreshStripeEstadoFromServer(host).then(() => {
-        if (typeof global.RuanaUI !== 'undefined' && global.RuanaUI.success) {
-          global.RuanaUI.success('Cuenta de pago conectada correctamente.');
+      // Stripe vuelve aquí también si el aliado sale a medias: no decir «conectada» sin comprobarlo.
+      refreshStripeEstadoFromServer(host).then((data) => {
+        const sync = (data && data.sync) || {};
+        if (data && data.stripe_pago_listo) {
+          _avisar('success', 'Cuenta de pago conectada. Ya puedes cobrar tus encargos.');
+        } else if (Number(sync.stripe_details_submitted) === 1) {
+          _avisar('warning', 'Datos enviados. Stripe los está revisando; te avisamos en el panel cuando esté lista.');
         } else {
-          alert('Cuenta de pago conectada correctamente.');
+          _avisar('warning', 'Aún no has terminado el alta de cobros. Pulsa «Conectar cuenta de pago» y sigue donde lo dejaste.');
         }
       });
     } else if (onboarding === 'refresh') {
-      if (typeof global.RuanaUI !== 'undefined' && global.RuanaUI.warning) {
-        global.RuanaUI.warning('', 'No se completó la conexión. Vuelve a intentarlo cuando puedas.');
-      } else {
-        alert('No se completó la conexión. Vuelve a intentarlo cuando pueda.');
-      }
-      renderOnboardingUi(host);
+      // El enlace de Stripe caduca a los pocos minutos: pedimos uno nuevo y seguimos.
+      iniciarOnboardingStripe().catch(() => {
+        _avisar('warning', 'El enlace de alta caducó. Pulsa «Conectar cuenta de pago» para seguir.');
+        renderOnboardingUi(host);
+      });
     }
+  }
+
+  let _estadoStripeRefrescado = false;
+
+  /** Al abrir el panel: si hay cuenta Connect a medias, leer el estado real de Stripe una vez. */
+  function refrescarEstadoStripeSiPendiente(host) {
+    if (_estadoStripeRefrescado || !host || !host.aliado) return;
+    if (isStripeConectado(host.aliado)) return;
+    if (global.location && /[?&]stripe_onboarding=/.test(global.location.search || '')) return;
+    _estadoStripeRefrescado = true;
+    refreshStripeEstadoFromServer(host);
   }
 
   function getAccionPendienteStripe(contacto, codigoAliado) {
@@ -593,6 +623,7 @@
     renderOnboardingUi,
     refreshStripeEstadoFromServer,
     handleOnboardingReturn,
+    refrescarEstadoStripeSiPendiente,
     handlePagoReturn,
     renderAvisoNegociacion,
     htmlBloqueoPrecioNegociacion,

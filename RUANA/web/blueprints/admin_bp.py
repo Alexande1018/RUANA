@@ -856,6 +856,23 @@ def admin_stripe_resumen():
         return jsonify({'status': 'error', 'message': str(e)}), 500
 
 
+
+@admin_bp.route('/api/admin/stripe/sincronizar', methods=['POST'])
+@require_admin
+def admin_stripe_sincronizar():
+    """
+    POST /api/admin/stripe/sincronizar
+    Lee de Stripe el estado real de cada cuenta Connect y refresca los flags locales.
+    Devuelve qué le falta a cada aliado (nombres de requisito de Stripe).
+    """
+    try:
+        db = get_db()
+        result = pago_service.sincronizar_estado_stripe_todos(db)
+        status_code = 200 if result.get('status') in ('success', 'skipped') else 500
+        return jsonify(result), status_code
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
+
 # ---------- Mutaciones admin (control de aliados / plazas / reglas) ----------
 
 

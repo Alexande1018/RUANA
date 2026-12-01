@@ -147,6 +147,12 @@ def create_connect_account(*, email: Optional[str] = None, country: str = "ES") 
         "capabilities": {
             "transfers": {"requested": True},
         },
+        # Muchos autónomos no tienen web: con la descripción Stripe no exige URL.
+        "business_profile": {
+            "product_description": (
+                "Servicios profesionales y oficios contratados a través de RUANA (ruana.app)"
+            ),
+        },
     }
     if email:
         params["email"] = email
