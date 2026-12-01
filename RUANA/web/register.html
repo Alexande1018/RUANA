@@ -1507,7 +1507,7 @@
 
                 // Validar todos los campos
                 const nombre = document.getElementById('nombre').value.trim();
-                const codigoPostal = document.getElementById('codigo-postal').value.trim();
+                let codigoPostal = document.getElementById('codigo-postal').value.trim();
                 const email = document.getElementById('email').value.trim();
                 if (this.phoneInput) this.phoneInput.syncHiddenInput();
                 const telefono = document.getElementById('telefono').value.trim();
