@@ -124,7 +124,7 @@ def listar_mensajes():
         max_id = max([int(r["id"]) for r in rows], default=0)
         if room["room_key"] == "general":
             max_fn = "GREATEST" if getattr(db, "backend", "sqlite") == "postgres" else "MAX"
-            cur.execute(f"INSERT INTO ruana_community_member_settings (aliado_codigo, last_read_general) VALUES (?, ?) ON CONFLICT(aliado_codigo) DO UPDATE SET last_read_general={max_fn}(last_read_general, excluded.last_read_general), updated_at=CURRENT_TIMESTAMP", (codigo, max_id))
+            cur.execute(f"INSERT INTO ruana_community_member_settings (aliado_codigo, last_read_general) VALUES (?, ?) ON CONFLICT(aliado_codigo) DO UPDATE SET last_read_general={max_fn}(ruana_community_member_settings.last_read_general, excluded.last_read_general), updated_at=CURRENT_TIMESTAMP", (codigo, max_id))
             conn.commit()
         return rows
     rows = _run(db, query)

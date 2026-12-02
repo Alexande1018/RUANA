@@ -74,6 +74,15 @@ def test_estado_deshabilitado_devuelve_404(client, session_headers, comunidad):
     assert res.get_json()["enabled"] is False
 
 
+def test_estado_habilitado_devuelve_miembro(client, session_headers, comunidad):
+    res = client.get("/api/comunidad/estado", headers=_headers(session_headers))
+    assert res.status_code == 200
+    body = res.get_json()
+    assert body["enabled"] is True
+    assert body["member"]["codigo"] == CODIGO
+    assert body["settings"]["notification_mode"] in {"mentions", "all", "official", "off"}
+
+
 def test_publicar_y_listar_mensaje(client, session_headers, comunidad):
     headers = _headers(session_headers)
     res = client.post(
