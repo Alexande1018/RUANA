@@ -27,6 +27,7 @@
     <link rel="stylesheet" href="/static/css/aliado-encargos-externos.css?v=20261028a">
     <link rel="stylesheet" href="/static/css/aliado-red-centro.css?v=20261113a">
     <link rel="stylesheet" href="/static/css/aliado-copiloto.css?v=20261104c">
+    <link rel="stylesheet" href="/static/css/entre-aliados.css?v=20261202a">
     <link rel="stylesheet" href="/static/css/ruana-mascota.css?v=20261104e">
     <script src="/static/js/vendor/lucide.min.js?v=0.469.0" defer></script>
     <script src="/static/js/ruana-atmosphere.js" defer></script>
@@ -64,6 +65,7 @@
     <script src="/static/js/negociacion-guiada.js" defer></script>
     <script src="/static/js/ruana-mascota.js?v=20261104f" defer></script>
     <script src="/static/js/aliado-copiloto.js?v=20261104e" defer></script>
+    <script src="/static/js/entre-aliados.js?v=20261202a" defer></script>
 </head>
 <body class="panel-loading aliado-app">
     <a href="/" class="ruana-brand ruana-brand-watermark" aria-label="RUANA inicio">
@@ -103,6 +105,10 @@
             <button type="button" class="aliado-shell-nav-item" data-aliado-nav="conexiones" role="tab" aria-selected="false">
                 <i data-lucide="plus-circle"></i><span>Conexiones</span>
             </button>
+
+            <button type="button" class="aliado-shell-nav-item" data-aliado-nav="comunidad" role="tab" aria-selected="false">
+                <i data-lucide="users-round"></i><span>Entre aliados</span>
+            </button>
             <button type="button" class="aliado-shell-nav-item" data-aliado-nav="perfil" role="tab" aria-selected="false">
                 <i data-lucide="user-round"></i><span>Perfil</span>
                 <span class="aliado-shell-nav-badge aliado-shell-nav-badge--mensajes" data-aliado-badge="mensajes" aria-label="Mensajes pendientes"></span>
@@ -140,6 +146,10 @@
         </button>
         <button type="button" class="aliado-shell-bottom-item" data-aliado-nav="conexiones">
             <i data-lucide="plus-circle"></i><span>Conexiones</span>
+        </button>
+
+        <button type="button" class="aliado-shell-bottom-item" data-aliado-nav="comunidad">
+            <i data-lucide="users-round"></i><span>Entre aliados</span>
         </button>
         <button type="button" class="aliado-shell-bottom-item" data-aliado-nav="perfil">
             <i data-lucide="user-round"></i><span>Perfil</span>
@@ -398,6 +408,38 @@
         </section>
 
         <!-- MÓDULO: Perfil -->
+        <section class="aliado-module" id="module-comunidad" data-aliado-module="comunidad" aria-hidden="true">
+            <header class="aliado-module-header">
+                <p class="aliado-module-kicker">Comunidad</p>
+                <h2 class="aliado-module-title">Entre aliados</h2>
+                <p class="aliado-module-subtitle">Tu oficio es tuyo. La experiencia la compartimos.</p>
+            </header>
+            <div class="ea-shell" id="ea-shell">
+                <div class="ea-notice" id="ea-notice" hidden></div>
+                <div class="ea-chat" id="ea-chat" hidden>
+                    <div class="ea-toolbar">
+                        <div class="ea-room">Comunidad general</div>
+                        <div class="ea-tools"><span class="ea-unread" id="ea-unread" hidden></span></div>
+                    </div>
+                    <div class="ea-messages" id="ea-messages" aria-live="polite"></div>
+                    <div class="ea-compose">
+                        <div class="ea-reply" id="ea-reply" hidden></div>
+                        <textarea id="ea-input" maxlength="2000" placeholder="Escribe un mensaje para los demás aliados..."></textarea>
+                        <div class="ea-compose-actions">
+                            <span class="ea-counter" id="ea-counter">0/2000</span>
+                            <button type="button" class="ea-send" id="ea-send">Enviar</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="ea-modal" id="ea-modal" hidden>
+                <div class="ea-modal-card">
+                    <div id="ea-modal-body"></div>
+                    <div class="ea-modal-actions" id="ea-modal-actions"></div>
+                </div>
+            </div>
+        </section>
+
         <section class="aliado-module" id="module-perfil" data-aliado-module="perfil" aria-hidden="true">
             <header class="aliado-module-header">
                 <p class="aliado-module-kicker">Identidad</p>
