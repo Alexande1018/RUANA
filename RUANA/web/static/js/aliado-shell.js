@@ -5,7 +5,7 @@
 (function (global) {
     'use strict';
 
-    const MODULES = ['inicio', 'directorio', 'solicitudes', 'conexiones', 'perfil'];
+    const MODULES = ['inicio', 'directorio', 'solicitudes', 'conexiones', 'comunidad', 'perfil'];
     const SELECTOR_MODULE = {
         '#inicio-identity': 'inicio',
         '#inicio-actividad-cinta': 'inicio',
