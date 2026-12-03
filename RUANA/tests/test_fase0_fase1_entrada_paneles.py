@@ -71,6 +71,7 @@ STATIC_CSS_JS = (
     "js/admin-sistema-module.js",
     "js/admin-stripe-module.js",
     "js/admin-territorio-module.js",
+    "js/admin-uso-aliados.js",
     "js/admin-encargos-externos-module.js",
     "js/admin-solicitudes-detalle-module.js",
     "js/aliado-acuerdos-module.js",
@@ -158,9 +159,10 @@ def test_health_no_lleva_server_timing(client):
 def test_cache_busting_versioned_sigue_en_paneles():
     aliado = (WEB / "aliado.html").read_text(encoding="utf-8")
     admin = (WEB / "admin.html").read_text(encoding="utf-8")
-    assert "aliado-sync-module.js?v=20261201a" in aliado
+    assert "aliado-sync-module.js?v=20261203b" in aliado
     assert "lucide.min.js?v=0.469.0" in aliado
     assert "admin-resumen-module.js?v=20260913b" in admin
+    assert "admin-uso-aliados.js?v=20261203a" in admin
     assert "ruana-fonts.css?v=20260913a" in aliado
     assert "ruana-fonts.css?v=20260913a" in admin
 
