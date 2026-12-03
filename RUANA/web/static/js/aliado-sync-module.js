@@ -648,7 +648,7 @@
           const base = getApiBase();
           const response = await fetch(base + '/api/aliado/datos', {
               method: 'GET',
-              headers: getRuanaAuthHeaders({ 'Content-Type': 'application/json' }),
+              headers: getRuanaAuthHeaders({ 'Content-Type': 'application/json', 'X-Ruana-Apertura-Panel': '1' }),
               credentials: 'same-origin',
               signal: controller ? controller.signal : undefined
           });

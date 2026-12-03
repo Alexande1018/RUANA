@@ -36,6 +36,7 @@ from core.services import (
     negociacion_service,
     pago_service,
     solicitud_service,
+    uso_aliados_service,
 )
 from web.auth_decorators import (
     _admin_codigo,
@@ -79,6 +80,21 @@ def _clear_admin_bootstrap_cache(response):
 def admin_bp_health():
     """Ping ligero del blueprint admin (no sustituye /api/admin/validar)."""
     return jsonify({"status": "ok", "dominio": "admin"})
+
+
+@admin_bp.get("/api/admin/uso-aliados")
+@require_admin
+def admin_uso_aliados():
+    dias = request.args.get("dias", "7")
+    if dias not in {"1", "7", "30"}:
+        return jsonify({"status": "error", "message": "Elige hoy, 7 o 30 días."}), 400
+    try:
+        datos = uso_aliados_service.resumen(get_db(), int(dias))
+    except Exception:
+        return jsonify({"status": "error", "message": "No se pudo consultar la actividad."}), 503
+    response = jsonify({"status": "success", **datos})
+    response.headers["Cache-Control"] = "private, no-store"
+    return response
 
 
 @admin_bp.route("/api/admin/me", methods=["GET"])

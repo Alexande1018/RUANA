@@ -20,7 +20,7 @@ from flask import Blueprint, jsonify, request
 from core import db_manager as db_manager_mod
 from core.db_manager import RUANA_CODIGO_INVITACION_REGEX
 from core.phone_utils import normalize_phone
-from core.services import aliado_service, invitacion_service, notificacion_service
+from core.services import aliado_service, invitacion_service, notificacion_service, uso_aliados_service
 from core.settings import get_settings
 from web.auth_decorators import (
     _admin_codigo,
@@ -290,6 +290,9 @@ def get_aliado_datos():
             )
             listar_catalogo = getattr(db, 'listar_catalogo_servicios_aliado', None)
             aliado_dict['catalogo_servicios'] = listar_catalogo(codigo) if callable(listar_catalogo) else []
+
+            if request.headers.get('X-Ruana-Apertura-Panel') == '1' and str(estado or '').strip().lower() in {'activo', 'estable', 'destacado', 'elite', 'élite'}:
+                uso_aliados_service.registrar(db, codigo, 'panel')
 
             return jsonify({
                 'status': 'success',
