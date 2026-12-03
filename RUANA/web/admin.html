@@ -53,6 +53,7 @@
     <script src="/static/js/admin-encargos-externos-module.js?v=20261130b" defer></script>
     <script src="/static/js/admin-solicitudes-detalle-module.js?v=20261102a" defer></script>
     <script src="/static/js/admin-shell.js?v=20261028a" defer></script>
+    <script src="/static/js/admin-uso-aliados.js?v=20261203a" defer></script>
     <script src="/static/js/ruana-mascota.js?v=20261104f" defer></script>
     <script src="/static/js/admin-copiloto.js?v=20261104c" defer></script>
 </head>
@@ -396,6 +397,25 @@
                     <div class="metrica-valor" id="metrica-retencion">-</div>
                 </div>
             </div>
+            <section id="uso-aliados-admin" aria-labelledby="uso-aliados-titulo">
+                <h3 class="seccion-titulo" id="uso-aliados-titulo">Entradas de aliados</h3>
+                <p class="admin-subtitle">Aperturas autenticadas desde que se activó esta medición. No cuenta refrescos como personas nuevas.</p>
+                <label for="uso-aliados-dias">Periodo</label>
+                <select id="uso-aliados-dias">
+                    <option value="1">Hoy</option>
+                    <option value="7" selected>Últimos 7 días</option>
+                    <option value="30">Últimos 30 días</option>
+                </select>
+                <button type="button" class="btn-admin-action" id="uso-aliados-cargar">Ver entradas</button>
+                <p id="uso-aliados-estado" role="status"></p>
+                <div class="movimiento-24h-tabla-scroll" id="uso-aliados-resultado" hidden>
+                    <table class="movimiento-24h-tabla">
+                        <caption>Última apertura registrada por aliado</caption>
+                        <thead><tr><th scope="col">Aliado</th><th scope="col">Oficio</th><th scope="col">CP</th><th scope="col">Panel</th><th scope="col">Entre aliados</th></tr></thead>
+                        <tbody id="uso-aliados-filas"></tbody>
+                    </table>
+                </div>
+            </section>
         </div>
 
         <!-- CAPA 3.5: Aliados pendientes de validación (oficio fuera de catálogo) -->

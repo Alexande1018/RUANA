@@ -7,7 +7,7 @@ import sqlite3
 from flask import Blueprint, jsonify, request
 
 from core import db_manager as db_manager_mod
-from core.services import aliado_service
+from core.services import aliado_service, uso_aliados_service
 from core.services.comunidad_clasificador import clasificar
 from core.services.comunidad_schema import asegurar_esquema_comunidad
 from web.auth_decorators import _admin_codigo, _aliado_codigo, require_admin, require_admin_escritura, require_aliado
@@ -93,7 +93,9 @@ def estado():
         cur.execute("SELECT COUNT(*) FROM ruana_community_messages WHERE room_key='general' AND deleted_at IS NULL AND id > ? AND (author_codigo IS NULL OR author_codigo <> ?)", (settings["last_read_general"], _aliado_codigo()))
         settings["unread"] = cur.fetchone()[0]
         return settings
-    return jsonify({"status": "success", "enabled": True, "local_rooms_enabled": bool(cfg.get("local_rooms_enabled")), "room_key": "general", "member": {"codigo": _aliado_codigo(), "nombre": member.get("nombre"), "oficio": member.get("oficio"), "codigo_postal": member.get("codigo_postal")}, "settings": _run(db, query)})
+    settings = _run(db, query)
+    uso_aliados_service.registrar(db, _aliado_codigo(), "comunidad")
+    return jsonify({"status": "success", "enabled": True, "local_rooms_enabled": bool(cfg.get("local_rooms_enabled")), "room_key": "general", "member": {"codigo": _aliado_codigo(), "nombre": member.get("nombre"), "oficio": member.get("oficio"), "codigo_postal": member.get("codigo_postal")}, "settings": settings})
 
 
 @comunidad_bp.get("/api/comunidad/mensajes")

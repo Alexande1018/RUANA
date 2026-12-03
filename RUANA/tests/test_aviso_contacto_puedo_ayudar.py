@@ -332,7 +332,7 @@ def test_enlace_pendiente_sobrevive_al_login():
     assert "ruana_contacto_pendiente" in sync
     assert "ruana_contacto_pendiente" in shell
     assert "abrirContactoPendienteGuardado" in shell
-    assert "aliado-sync-module.js?v=20261201a" in html
+    assert "aliado-sync-module.js?v=20261203b" in html
     assert "aliado-shell.js?v=20261130a" in html
 
 
