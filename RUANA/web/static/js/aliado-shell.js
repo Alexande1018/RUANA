@@ -495,10 +495,45 @@
         });
     }
 
+    const COMUNIDAD_PENDIENTE_KEY = 'ruana_comunidad_pendiente';
+
     function readHashModule() {
-        const hash = (location.hash || '').replace(/^#/, '').toLowerCase();
+        const raw = (location.hash || '').replace(/^#/, '');
+        const hash = raw.split('?')[0].toLowerCase();
+        // Enlace a un mensaje de Entre aliados: #comunidad?m=<id>
+        const foco = hash === 'comunidad' ? raw.match(/[?&]m=(\d+)/) : null;
+        if (foco) {
+            const id = parseInt(foco[1], 10) || 0;
+            global.__ruanaComunidadFocus = id;
+            global.__ruanaComunidadFocusPagina = id;
+            // Si no hay sesión, el panel vuelve a '/': lo guardamos para abrirlo tras entrar.
+            try {
+                global.localStorage && global.localStorage.setItem(COMUNIDAD_PENDIENTE_KEY, JSON.stringify({ id: id, ts: Date.now() }));
+            } catch (_) {}
+        }
         if (MODULES.includes(hash)) return hash;
         return 'inicio';
+    }
+
+    function avisarFocoComunidad() {
+        const id = global.__ruanaComunidadFocus;
+        if (!id) return;
+        document.dispatchEvent(new CustomEvent('ruana-comunidad-foco', { detail: { id: id } }));
+    }
+
+    function abrirComunidadPendienteGuardada() {
+        // Enlace de mención abierto sin sesión: tras entrar, abre ese mensaje.
+        try {
+            const raw = global.localStorage && global.localStorage.getItem(COMUNIDAD_PENDIENTE_KEY);
+            if (!raw) return;
+            if (document.body.classList.contains('panel-loading')) return;
+            global.localStorage.removeItem(COMUNIDAD_PENDIENTE_KEY);
+            const data = JSON.parse(raw) || {};
+            const id = parseInt(data.id, 10);
+            if (!id || !data.ts || (Date.now() - Number(data.ts)) > CONTACTO_PENDIENTE_TTL_MS) return;
+            if (id === global.__ruanaComunidadFocusPagina) return; // ya se abre en esta carga
+            global.location.hash = '#comunidad?m=' + id;
+        } catch (_) { /* ignore */ }
     }
 
     function startMirrorObserver() {
@@ -545,6 +580,7 @@
 
         window.addEventListener('hashchange', () => {
             showModule(readHashModule(), { skipHash: true });
+            avisarFocoComunidad();
         });
 
         // Re-sync when panel finishes loading / data paints
@@ -560,10 +596,12 @@
 
         setInterval(refreshInicioSurface, 8000);
         abrirEnlaceContactoDesdeUrl();
+        abrirComunidadPendienteGuardada();
         if (typeof MutationObserver !== 'undefined') {
             const readyObs = new MutationObserver(() => {
                 if (!document.body.classList.contains('panel-loading')) {
                     abrirEnlaceContactoDesdeUrl();
+                    abrirComunidadPendienteGuardada();
                 }
             });
             readyObs.observe(document.body, { attributes: true, attributeFilter: ['class'] });

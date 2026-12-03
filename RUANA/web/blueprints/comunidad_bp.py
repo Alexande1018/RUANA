@@ -7,7 +7,7 @@ import sqlite3
 from flask import Blueprint, jsonify, request
 
 from core import db_manager as db_manager_mod
-from core.services import aliado_service, uso_aliados_service
+from core.services import aliado_service, comunidad_menciones_service as menciones, uso_aliados_service
 from core.services.comunidad_clasificador import clasificar
 from core.services.comunidad_schema import asegurar_esquema_comunidad
 from web.auth_decorators import _admin_codigo, _aliado_codigo, require_admin, require_admin_escritura, require_aliado
@@ -52,9 +52,12 @@ def _run(db, fn):
 
 def _config(db):
     def query(conn, cur):
-        cur.execute("SELECT enabled, local_rooms_enabled, filter_mode FROM ruana_community_config WHERE id = 1")
+        try:
+            cur.execute("SELECT enabled, local_rooms_enabled, filter_mode, welcome_enabled, welcome_author_codigo FROM ruana_community_config WHERE id = 1")
+        except Exception:  # columnas de bienvenida aún no creadas: el chat sigue funcionando
+            cur.execute("SELECT enabled, local_rooms_enabled, filter_mode FROM ruana_community_config WHERE id = 1")
         row = cur.fetchone()
-        return dict(row) if row else {"enabled": 0, "local_rooms_enabled": 0, "filter_mode": "active"}
+        return dict(row) if row else {"enabled": 0, "local_rooms_enabled": 0, "filter_mode": "active", "welcome_enabled": 1, "welcome_author_codigo": menciones.AUTOR_BIENVENIDA_POR_DEFECTO}
     return _run(db, query)
 
 
@@ -110,19 +113,29 @@ def listar_mensajes():
         return error
     try:
         before = int(request.args.get("before", 0) or 0)
+        around = int(request.args.get("around", 0) or 0)
         limit = min(60, max(1, int(request.args.get("limit", 40))))
     except ValueError:
         return jsonify({"status": "error", "message": "Paginación no válida."}), 400
-    def query(conn, cur):
-        cur.execute("""SELECT m.id, m.room_key, m.author_codigo, m.author_type, m.body, m.reply_to,
+    select = """SELECT m.id, m.room_key, m.author_codigo, m.author_type, m.body, m.reply_to,
           m.classification, m.edited_at, m.pinned, m.created_at,
           COALESCE(a.nombre, 'Equipo RUANA') AS author_name, a.oficio, a.codigo_postal, a.foto_perfil_url,
           (SELECT COUNT(*) FROM ruana_community_reactions r WHERE r.message_id=m.id AND r.reaction='👍') AS likes
           FROM ruana_community_messages m LEFT JOIN aliados a ON a.codigo=m.author_codigo
-          WHERE m.room_key=? AND m.deleted_at IS NULL AND (?=0 OR m.id < ?)
-          ORDER BY m.id DESC LIMIT ?""", (room["room_key"], before, before, limit))
-        rows = [dict(r) for r in cur.fetchall()]
-        rows.reverse()
+          WHERE m.room_key=? AND m.deleted_at IS NULL"""
+    def query(conn, cur):
+        if around > 0:
+            # Enlace a un mensaje concreto: unos cuantos anteriores y los siguientes.
+            previos = max(1, min(15, limit // 3))
+            cur.execute(select + " AND m.id <= ? ORDER BY m.id DESC LIMIT ?", (room["room_key"], around, previos))
+            rows = [dict(r) for r in cur.fetchall()]
+            rows.reverse()
+            cur.execute(select + " AND m.id > ? ORDER BY m.id ASC LIMIT ?", (room["room_key"], around, max(1, limit - len(rows))))
+            rows += [dict(r) for r in cur.fetchall()]
+        else:
+            cur.execute(select + " AND (?=0 OR m.id < ?) ORDER BY m.id DESC LIMIT ?", (room["room_key"], before, before, limit))
+            rows = [dict(r) for r in cur.fetchall()]
+            rows.reverse()
         max_id = max([int(r["id"]) for r in rows], default=0)
         if room["room_key"] == "general":
             max_fn = "GREATEST" if getattr(db, "backend", "sqlite") == "postgres" else "MAX"
@@ -130,7 +143,15 @@ def listar_mensajes():
             conn.commit()
         return rows
     rows = _run(db, query)
-    return jsonify({"status": "success", "room": room, "mensajes": rows, "has_more": len(rows) == limit})
+    try:
+        por_mensaje = menciones.menciones_de_mensajes(db, [r["id"] for r in rows])
+    except Exception:
+        por_mensaje = {}
+    for r in rows:
+        r["mentions"] = por_mensaje.get(int(r["id"]), [])
+    if around > 0:
+        menciones.marcar_mencion_vista(db, codigo, around)
+    return jsonify({"status": "success", "room": room, "mensajes": rows, "has_more": len(rows) == limit, "around": around or None})
 
 
 @comunidad_bp.post("/api/comunidad/mensajes")
@@ -179,6 +200,7 @@ def publicar_mensaje():
         return jsonify({"status": "confirmacion_requerida", "clasificacion": 2, "mensaje": "Parece que habláis de un trabajo concreto. Si solo compartes una experiencia, puedes confirmarlo; si vais a acordarlo, continuad mediante Encargos RUANA.", "acciones": ["continuar_como_encargo", "editar_mensaje", "no_estoy_negociando"]}), 409
     if result.get("error"):
         return jsonify({"status": "error", "message": result["error"]}), 400
+    menciones.procesar_menciones(db, result["id"], codigo, texto)
     return jsonify({"status": "success", "id": result["id"], "clasificacion": result["verdict"]["nivel"], "cta_encargo": result["verdict"]["cta"]}), 201
 
 
@@ -206,6 +228,8 @@ def editar_mensaje(message_id):
         conn.commit()
         return {"status": "success"}
     result = _run(db, query)
+    if result.get("status") == "success":
+        menciones.procesar_menciones(db, message_id, codigo, texto)
     status = 200 if result.get("status") == "success" else 409 if result.get("status") == "blocked" else 404
     return jsonify(result), status
 
@@ -222,6 +246,20 @@ def eliminar_mensaje(message_id):
         conn.commit()
         return cur.rowcount
     return (jsonify({"status": "success"}), 200) if _run(db, query) else (jsonify({"status": "error", "message": "Mensaje no encontrado."}), 404)
+
+
+@comunidad_bp.get("/api/comunidad/miembros")
+@require_aliado
+@limiter.limit("120 per minute")
+def buscar_miembros():
+    """Autocompletado de @menciones: aliados activos por nombre (o código)."""
+    codigo, db = _aliado_codigo(), get_db()
+    if not _member(db, codigo):
+        return jsonify({"status": "error"}), 403
+    if not _config(db).get("enabled"):
+        return jsonify({"status": "error", "enabled": False}), 404
+    q = str(request.args.get("q") or "")[:40]
+    return jsonify({"status": "success", "miembros": menciones.buscar_miembros(db, q, excluir=codigo)})
 
 
 @comunidad_bp.post("/api/comunidad/mensajes/<int:message_id>/reacciones")
@@ -316,9 +354,20 @@ def actualizar_config():
     mode = str(data.get("filter_mode") or "active")
     if mode not in {"active", "observe"}:
         return jsonify({"status": "error", "message": "filter_mode debe ser active u observe."}), 400
+    autor = str(data.get("welcome_author_codigo") or "").strip()
+    if "welcome_author_codigo" in data and (not autor.isdigit() or len(autor) > 10):
+        return jsonify({"status": "error", "message": "welcome_author_codigo debe ser un código de aliado."}), 400
     db = get_db()
-    _run(db, lambda conn, cur: (cur.execute("UPDATE ruana_community_config SET enabled=?, local_rooms_enabled=?, filter_mode=?, updated_at=CURRENT_TIMESTAMP WHERE id=1", (int(enabled), int(local), mode)), conn.commit()))
-    return jsonify({"status": "success", "enabled": enabled, "local_rooms_enabled": local, "filter_mode": mode})
+    solo_bienvenida = bool(data) and set(data) <= {"welcome_enabled", "welcome_author_codigo"}
+    if not solo_bienvenida:
+        _run(db, lambda conn, cur: (cur.execute("UPDATE ruana_community_config SET enabled=?, local_rooms_enabled=?, filter_mode=?, updated_at=CURRENT_TIMESTAMP WHERE id=1", (int(enabled), int(local), mode)), conn.commit()))
+    # Bienvenida automática: solo se cambia si viene en la petición.
+    if "welcome_enabled" in data:
+        _run(db, lambda conn, cur: (cur.execute("UPDATE ruana_community_config SET welcome_enabled=? WHERE id=1", (int(bool(data.get("welcome_enabled"))),)), conn.commit()))
+    if "welcome_author_codigo" in data:
+        _run(db, lambda conn, cur: (cur.execute("UPDATE ruana_community_config SET welcome_author_codigo=? WHERE id=1", (autor,)), conn.commit()))
+    cfg = _config(db)
+    return jsonify({"status": "success", "enabled": bool(cfg.get("enabled")), "local_rooms_enabled": bool(cfg.get("local_rooms_enabled")), "filter_mode": cfg.get("filter_mode"), "welcome_enabled": bool(cfg.get("welcome_enabled")), "welcome_author_codigo": cfg.get("welcome_author_codigo")})
 
 
 @comunidad_bp.get("/api/admin/comunidad/resumen")

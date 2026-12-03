@@ -333,7 +333,7 @@ def test_enlace_pendiente_sobrevive_al_login():
     assert "ruana_contacto_pendiente" in shell
     assert "abrirContactoPendienteGuardado" in shell
     assert "aliado-sync-module.js?v=20261203b" in html
-    assert "aliado-shell.js?v=20261130a" in html
+    assert "aliado-shell.js?v=20261203m" in html
 
 
 def test_endpoint_cron_dry_run_por_defecto_y_envio(sqlite_db, correos, monkeypatch, client):

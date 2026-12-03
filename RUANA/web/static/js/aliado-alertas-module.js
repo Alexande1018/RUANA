@@ -287,8 +287,9 @@
             const div = document.createElement('div');
             div.className = 'ruana-alert-notif is-unread';
             const meta = n.metadata && typeof n.metadata === 'object' ? n.metadata : {};
+            const esMencion = n.tipo === 'comunidad_mencion' && !!meta.message_id;
             const tieneEnlace = !!(meta.contacto_id || meta.enlace || n.tipo === 'solicitud_semanal_respuesta');
-            const etiquetaEnlace = meta.contacto_id ? 'Abrir el chat guiado' : 'Ver tu solicitud';
+            const etiquetaEnlace = esMencion ? 'Ver el mensaje' : (meta.contacto_id ? 'Abrir el chat guiado' : 'Ver tu solicitud');
             div.innerHTML =
                 '<div class="ruana-alert-notif__head">' +
                     '<span class="ruana-alert-notif__title">' + host.escapeHtml(n.titulo || 'Mensaje de RUANA') + '</span>' +
@@ -337,7 +338,10 @@
   function abrirAvisoSolicitudSemanal(host, notif) {
     const meta = (notif && notif.metadata && typeof notif.metadata === 'object') ? notif.metadata : {};
     const contactoId = meta.contacto_id != null ? parseInt(meta.contacto_id, 10) : 0;
-    if (contactoId && global.AliadoShell && typeof global.AliadoShell.abrirNegociacion === 'function') {
+    const mencionId = notif && notif.tipo === 'comunidad_mencion' && meta.message_id ? parseInt(meta.message_id, 10) : 0;
+    if (mencionId) {
+      global.location.hash = '#comunidad?m=' + mencionId;
+    } else if (contactoId && global.AliadoShell && typeof global.AliadoShell.abrirNegociacion === 'function') {
       global.AliadoShell.abrirNegociacion(contactoId);
     } else if (contactoId && host && typeof host.abrirNegociacionContacto === 'function') {
       host.abrirNegociacionContacto(contactoId, null);
