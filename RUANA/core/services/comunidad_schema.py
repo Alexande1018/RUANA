@@ -81,6 +81,25 @@ CREATE TABLE IF NOT EXISTS ruana_community_member_settings (
     last_read_general INTEGER NOT NULL DEFAULT 0,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 )
+{sep}
+CREATE TABLE IF NOT EXISTS ruana_community_mentions (
+    id {id_type},
+    message_id INTEGER NOT NULL,
+    aliado_codigo TEXT NOT NULL,
+    token TEXT,
+    notified_at TIMESTAMP,
+    email_sent_at TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(message_id, aliado_codigo)
+)
+{sep}
+CREATE TABLE IF NOT EXISTS ruana_community_welcomes (
+    aliado_codigo TEXT PRIMARY KEY,
+    author_codigo TEXT,
+    message_id INTEGER,
+    template TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
 """
 
 _INDICES = """
@@ -92,7 +111,17 @@ CREATE INDEX IF NOT EXISTS idx_community_reports_status
 {sep}
 CREATE INDEX IF NOT EXISTS idx_community_reviews_status
     ON ruana_community_filter_reviews(status)
+{sep}
+CREATE INDEX IF NOT EXISTS idx_community_mentions_aliado
+    ON ruana_community_mentions(aliado_codigo, id)
 """
+
+# Columnas añadidas después de crear las tablas (bienvenida y tope de correo).
+_COLUMNAS = (
+    ("ruana_community_config", "welcome_enabled", "INTEGER NOT NULL DEFAULT 1"),
+    ("ruana_community_config", "welcome_author_codigo", "TEXT DEFAULT '81366'"),
+    ("ruana_community_member_settings", "last_mention_email_at", "TIMESTAMP"),
+)
 
 _SEMILLA = (
     "INSERT INTO ruana_community_config (id, enabled, local_rooms_enabled, filter_mode) "
@@ -108,6 +137,29 @@ def _ddl(backend: str) -> list[str]:
     indices = _INDICES.format(sep=sep)
     partes = [p.strip() for p in (tablas + ";\n" + indices).split(";") if p.strip()]
     return partes + [_SEMILLA]
+
+
+def _columnas_existentes(cur, backend: str, tabla: str) -> set:
+    if backend == "postgres":
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = ?",
+            (tabla,),
+        )
+        return {str(r[0]) for r in cur.fetchall()}
+    cur.execute(f"PRAGMA table_info({tabla})")
+    return {str(r[1]) for r in cur.fetchall()}
+
+
+def _asegurar_columnas(cur, backend: str) -> None:
+    cache: dict = {}
+    for tabla, columna, tipo in _COLUMNAS:
+        if tabla not in cache:
+            cache[tabla] = _columnas_existentes(cur, backend, tabla)
+        if columna in cache[tabla]:
+            continue
+        extra = " IF NOT EXISTS" if backend == "postgres" else ""
+        cur.execute(f"ALTER TABLE {tabla} ADD COLUMN{extra} {columna} {tipo}")
 
 
 def asegurar_esquema_comunidad(db) -> None:
@@ -126,6 +178,7 @@ def asegurar_esquema_comunidad(db) -> None:
                     cur = conn.cursor()
                     for stmt in _ddl(backend):
                         cur.execute(stmt)
+                    _asegurar_columnas(cur, backend)
                     conn.commit()
                 finally:
                     conn.close()

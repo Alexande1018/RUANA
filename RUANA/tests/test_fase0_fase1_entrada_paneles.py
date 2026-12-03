@@ -86,6 +86,7 @@ STATIC_CSS_JS = (
     "js/aliado-events-module.js",
     "js/aliado-grupo-module.js",
     "js/aliado-inicio-module.js",
+    "js/aliado-menciones-module.js",
     "js/aliado-invitaciones-module.js",
     "js/aliado-modules.js",
     "js/aliado-perfil-module.js",

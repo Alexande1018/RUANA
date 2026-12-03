@@ -764,6 +764,10 @@ def registrar_aliado():
             except Exception as email_err:
                 print(f"[RUANA][EMAIL] Error inesperado al enviar correo de bienvenida: {email_err}")
 
+        # Entre aliados: saludo automático si el alta entra ya activa (no rompe el alta).
+        if codigo_aliado and (result.get('estado') or 'activo') == 'activo':
+            aliado_service._bienvenida_comunidad(db, codigo_aliado)
+
         return jsonify(result), 201
 
     except Exception:

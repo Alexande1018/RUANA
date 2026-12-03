@@ -20,7 +20,8 @@
         modalActions: document.getElementById('ea-modal-actions')
     };
 
-    var state = { enabled: false, loaded: false, loading: false, replyTo: null, timer: null, member: null };
+    var state = { enabled: false, loaded: false, loading: false, replyTo: null, timer: null, member: null, anchor: 0, focusId: 0, highlight: 0 };
+    var TOKEN_OK = /^[\p{L}\p{N}]{1,40}$/u;
 
     function api(path, options) {
         options = options || {};
@@ -54,6 +55,22 @@
         return mismoDia ? hh : d.toLocaleDateString('es-ES', { day: '2-digit', month: 'short' }) + ' · ' + hh;
     }
 
+    // Resalta las @menciones resueltas por el servidor. El texto ya llega escapado:
+    // solo se envuelven tokens de letras y números, nunca HTML del mensaje.
+    function cuerpoHtml(m) {
+        var html = esc(m.body);
+        var yo = state.member && state.member.codigo;
+        (Array.isArray(m.mentions) ? m.mentions : []).forEach(function (mn) {
+            var tok = String((mn && mn.token) || '');
+            if (!TOKEN_OK.test(tok)) return;
+            var re = new RegExp('(^|[^\\p{L}\\p{N}@])@(' + tok + ')(?![\\p{L}\\p{N}])', 'giu');
+            html = html.replace(re, function (_, pre, t) {
+                return pre + '<span class="ea-mention' + (mn.codigo === yo ? ' is-me' : '') + '">@' + t + '</span>';
+            });
+        });
+        return html.replace(/\n/g, '<br>');
+    }
+
     function showNotice(html) {
         els.notice.innerHTML = html;
         els.notice.hidden = false;
@@ -66,10 +83,13 @@
 
         els.input.addEventListener('input', function () {
             els.counter.textContent = els.input.value.length + '/2000';
+            autocompletar();
         });
         els.input.addEventListener('keydown', function (e) {
+            if (teclaAutocompletar(e)) return;
             if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); enviar(); }
         });
+        els.input.addEventListener('blur', function () { setTimeout(cerrarSugerencias, 150); });
         els.send.addEventListener('click', enviar);
         els.messages.addEventListener('click', onMessageClick);
         document.querySelectorAll('[data-aliado-nav="comunidad"]').forEach(function (btn) {
@@ -107,7 +127,8 @@
             els.notice.hidden = true;
             els.chat.hidden = false;
             bindOnce();
-            cargar();
+            var foco = parseInt(window.__ruanaComunidadFocus || 0, 10) || state.focusId;
+            if (foco > 0) enfocar(foco); else cargar();
             arrancarPoll();
         }).catch(function () {
             state.loading = false;
@@ -126,12 +147,14 @@
     }
 
     function cargar(silencioso) {
-        return api('/api/comunidad/mensajes?limit=40').then(function (res) {
+        var url = state.anchor ? '/api/comunidad/mensajes?limit=45&around=' + state.anchor : '/api/comunidad/mensajes?limit=40';
+        return api(url).then(function (res) {
             if (!res.ok) {
                 if (res.status === 401 || res.status === 404) { state.enabled = false; }
                 return;
             }
             render(res.body.mensajes || []);
+            pintarIrAlFinal();
             if (res.body.settings && res.body.settings.unread) {
                 els.unread.textContent = res.body.settings.unread + ' sin leer';
                 els.unread.hidden = false;
@@ -153,10 +176,10 @@
                 (mios ? '<button type="button" data-ea-action="delete" data-id="' + m.id + '">Borrar</button>' : '<button type="button" data-ea-action="report" data-id="' + m.id + '">Denunciar</button>');
             var reply = m.reply_to ? '<div class="ea-inline-reply">En respuesta a un mensaje anterior</div>' : '';
             var pin = m.pinned ? '<span class="ea-pin">Fijado</span>' : '';
-            return '<article class="ea-msg' + (mios ? ' is-mine' : '') + '" data-id="' + m.id + '">' +
+            return '<article class="ea-msg' + (mios ? ' is-mine' : '') + (Number(m.id) === state.highlight ? ' is-focus' : '') + '" data-id="' + m.id + '">' +
                 '<div class="ea-msg-head"><strong>' + esc(autor) + '</strong>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + pin +
                 '<time>' + esc(fecha(m.created_at)) + '</time></div>' + reply +
-                '<p class="ea-body">' + esc(m.body).replace(/\n/g, '<br>') + '</p>' +
+                '<p class="ea-body">' + cuerpoHtml(m) + '</p>' +
                 '<div class="ea-actions">' + acciones + '</div>' +
                 '</article>';
         }).join('');
@@ -176,6 +199,7 @@
                 els.input.value = '';
                 els.counter.textContent = '0/2000';
                 limpiarRespuesta();
+                state.anchor = 0;
                 cargar();
                 return;
             }
@@ -207,7 +231,7 @@
         var payload = { body: texto, room: 'general', confirmar_no_negociacion: true };
         if (state.replyTo) payload.reply_to = state.replyTo;
         api('/api/comunidad/mensajes', { method: 'POST', body: JSON.stringify(payload) }).then(function (res) {
-            if (res.status === 201) { els.input.value = ''; els.counter.textContent = '0/2000'; limpiarRespuesta(); cargar(); }
+            if (res.status === 201) { els.input.value = ''; els.counter.textContent = '0/2000'; limpiarRespuesta(); state.anchor = 0; cargar(); }
             else if (res.status === 409) modalBloqueado(texto, res.body);
             else alert(res.body.message || 'No se pudo enviar.');
         });
@@ -306,6 +330,151 @@
         els.modalBody.innerHTML = '';
         els.modalActions.innerHTML = '';
     }
+
+    // ---- Enlace a un mensaje (#comunidad?m=<id>) --------------------------------
+    function enfocar(id) {
+        id = parseInt(id, 10);
+        if (!id) return;
+        window.__ruanaComunidadFocus = 0;
+        state.focusId = id;
+        if (!state.loaded) { ensureLoaded(); return; }
+        state.anchor = id;
+        api('/api/comunidad/mensajes?limit=45&around=' + id).then(function (res) {
+            if (!res.ok) return;
+            render(res.body.mensajes || []);
+            pintarIrAlFinal();
+            state.focusId = 0;
+            try { localStorage.removeItem('ruana_comunidad_pendiente'); } catch (_) {}
+            marcarMencionLeidaLocal(id);
+            var el = els.messages.querySelector('.ea-msg[data-id="' + id + '"]');
+            if (!el) return;
+            state.highlight = id;
+            el.classList.add('is-focus');
+            try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) { el.scrollIntoView(); }
+            setTimeout(function () {
+                state.highlight = 0;
+                var actual = els.messages.querySelector('.ea-msg[data-id="' + id + '"]');
+                if (actual) actual.classList.remove('is-focus');
+            }, 6000);
+        });
+    }
+
+    function pintarIrAlFinal() {
+        var tools = root.querySelector('.ea-tools');
+        if (!tools) return;
+        var btn = document.getElementById('ea-go-latest');
+        if (!state.anchor) { if (btn) btn.remove(); return; }
+        if (btn) return;
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'ea-go-latest';
+        btn.className = 'ea-go-latest';
+        btn.textContent = 'Ver lo último';
+        btn.addEventListener('click', function () { state.anchor = 0; cargar(); });
+        tools.appendChild(btn);
+    }
+
+    function marcarMencionLeidaLocal(id) {
+        var panel = window.__ruanaPanel;
+        var lista = panel && Array.isArray(panel.notificaciones) ? panel.notificaciones : [];
+        lista.forEach(function (n) {
+            var meta = n && n.metadata && typeof n.metadata === 'object' ? n.metadata : {};
+            if (n && n.tipo === 'comunidad_mencion' && Number(meta.message_id) === id) n.leida = 1;
+        });
+        if (window.RuanaMenciones && typeof window.RuanaMenciones.render === 'function') window.RuanaMenciones.render();
+    }
+
+    document.addEventListener('ruana-comunidad-foco', function (e) {
+        enfocar(e && e.detail && e.detail.id);
+    });
+
+    // ---- Autocompletado de @menciones ---------------------------------------
+    var sug = { box: null, items: [], idx: 0, start: -1, timer: null, seq: 0 };
+
+    function cajaSugerencias() {
+        if (sug.box) return sug.box;
+        sug.box = document.createElement('div');
+        sug.box.className = 'ea-mention-list';
+        sug.box.id = 'ea-mention-list';
+        sug.box.setAttribute('role', 'listbox');
+        sug.box.hidden = true;
+        sug.box.addEventListener('mousedown', function (e) { e.preventDefault(); });
+        sug.box.addEventListener('click', function (e) {
+            var b = e.target.closest('[data-ea-idx]');
+            if (b) elegir(parseInt(b.getAttribute('data-ea-idx'), 10));
+        });
+        els.input.parentNode.insertBefore(sug.box, els.input);
+        return sug.box;
+    }
+
+    function tokenEnCursor() {
+        var pos = els.input.selectionStart || 0;
+        var antes = els.input.value.slice(0, pos);
+        var m = antes.match(/(^|[^\p{L}\p{N}@])@([\p{L}\p{N}]{0,30})$/u);
+        return m ? { start: pos - m[2].length - 1, q: m[2], end: pos } : null;
+    }
+
+    function autocompletar() {
+        var t = tokenEnCursor();
+        if (!t) { cerrarSugerencias(); return; }
+        sug.start = t.start;
+        clearTimeout(sug.timer);
+        sug.timer = setTimeout(function () {
+            var seq = ++sug.seq;
+            api('/api/comunidad/miembros?q=' + encodeURIComponent(t.q)).then(function (res) {
+                if (seq !== sug.seq) return;
+                var lista = (res.ok && Array.isArray(res.body.miembros)) ? res.body.miembros : [];
+                pintarSugerencias(lista);
+            });
+        }, 160);
+    }
+
+    function pintarSugerencias(lista) {
+        var box = cajaSugerencias();
+        sug.items = lista;
+        sug.idx = 0;
+        if (!lista.length) { cerrarSugerencias(); return; }
+        box.innerHTML = lista.map(function (a, i) {
+            var meta = [a.oficio, a.zona].filter(Boolean).join(' · ');
+            return '<button type="button" role="option" class="ea-mention-option' + (i === 0 ? ' is-active' : '') + '" data-ea-idx="' + i + '">' +
+                '<strong>' + esc(a.nombre) + '</strong>' + (meta ? '<span>' + esc(meta) + '</span>' : '') + '</button>';
+        }).join('');
+        box.hidden = false;
+    }
+
+    function cerrarSugerencias() {
+        sug.items = [];
+        if (sug.box) { sug.box.hidden = true; sug.box.innerHTML = ''; }
+    }
+
+    function elegir(i) {
+        var a = sug.items[i];
+        var t = tokenEnCursor();
+        if (!a || !t) { cerrarSugerencias(); return; }
+        var v = els.input.value;
+        var insert = '@' + a.token + ' ';
+        els.input.value = v.slice(0, t.start) + insert + v.slice(t.end).replace(/^\s+/, '');
+        var caret = t.start + insert.length;
+        els.input.focus();
+        try { els.input.setSelectionRange(caret, caret); } catch (_) {}
+        els.counter.textContent = els.input.value.length + '/2000';
+        cerrarSugerencias();
+    }
+
+    function teclaAutocompletar(e) {
+        if (!sug.box || sug.box.hidden || !sug.items.length) return false;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            sug.idx = (sug.idx + (e.key === 'ArrowDown' ? 1 : sug.items.length - 1)) % sug.items.length;
+            Array.prototype.forEach.call(sug.box.children, function (b, i) { b.classList.toggle('is-active', i === sug.idx); });
+            return true;
+        }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); elegir(sug.idx); return true; }
+        if (e.key === 'Escape') { e.preventDefault(); cerrarSugerencias(); return true; }
+        return false;
+    }
+
+    window.RuanaEntreAliados = { enfocar: enfocar };
 
     els.modal.addEventListener('click', function (e) {
         if (e.target === els.modal) cerrarModal();

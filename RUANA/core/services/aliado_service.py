@@ -78,6 +78,60 @@ def guardar_origen_registro(db, codigo: str, origen: Dict[str, Any]) -> None:
         finally:
             conn.close()
 
+
+
+def _bienvenida_comunidad(db, codigo: Optional[str]) -> None:
+    """Entre aliados: saludo automático tras quedar activo (después del commit).
+
+    Nunca rompe el alta: cualquier fallo se queda en el log.
+    """
+    try:
+        from core.services import comunidad_menciones_service
+        comunidad_menciones_service.dar_bienvenida(db, str(codigo or "").strip())
+    except Exception:
+        logger.warning("Fallo en la bienvenida de Entre aliados", extra={"aliado_codigo": codigo}, exc_info=True)
+
+
+def _codigo_por_id(db, aliado_id: int) -> Optional[str]:
+    with db._lock:
+        conn = db._connect()
+        try:
+            cursor = conn.cursor()
+            row = _repo.select_activacion_por_id(cursor, int(aliado_id))
+            if not row:
+                return None
+            return str(row["codigo"] if not isinstance(row, tuple) else row[1])
+        finally:
+            conn.close()
+
+
+def activar_aliado_por_id(db, aliado_id: int) -> Dict[str, Any]:
+    """Activa aliado por ID numérico (pendiente_validacion → activo) y asigna grupo."""
+    result = _activar_aliado_por_id_tx(db, aliado_id)
+    if isinstance(result, dict) and result.get('status') == 'success':
+        try:
+            _bienvenida_comunidad(db, _codigo_por_id(db, aliado_id))
+        except Exception:
+            logger.warning("Fallo localizando el aliado para la bienvenida", exc_info=True)
+    return result
+
+
+def activar_aliado_pendiente(db, codigo: str) -> Dict[str, Any]:
+    """Cambia pendiente_validacion → activo y asigna grupo del invitador si hay plaza."""
+    result = _activar_aliado_pendiente_tx(db, codigo)
+    if isinstance(result, dict) and result.get('status') == 'success':
+        _bienvenida_comunidad(db, codigo)
+    return result
+
+
+def incorporar_aliado_espera(db, codigo: str, grupo_id: Optional[int] = None,
+                              admin_codigo: Optional[str] = None) -> Dict[str, Any]:
+    """Incorpora un aliado en_espera a un grupo: estado → activo, asigna grupo."""
+    result = _incorporar_aliado_espera_tx(db, codigo, grupo_id, admin_codigo)
+    if isinstance(result, dict) and result.get('status') == 'success':
+        _bienvenida_comunidad(db, codigo)
+    return result
+
 # --- Extraído de DBManager (aliado) ---
 
 def crear_aliado(db, codigo: str, nombre: str, marca: str = "",
@@ -969,7 +1023,7 @@ def _activar_aliado_pendiente_interno(db, cursor, aliado: Dict[str, Any]) -> Dic
         'grupo_id': None,
     }
 
-def activar_aliado_por_id(db, aliado_id: int) -> Dict[str, Any]:
+def _activar_aliado_por_id_tx(db, aliado_id: int) -> Dict[str, Any]:
     """Activa aliado por ID numérico (pendiente_validacion → activo) y asigna grupo."""
     with db._lock:
         try:
@@ -997,7 +1051,7 @@ def activar_aliado_por_id(db, aliado_id: int) -> Dict[str, Any]:
         finally:
             conn.close()
 
-def activar_aliado_pendiente(db, codigo: str) -> Dict[str, Any]:
+def _activar_aliado_pendiente_tx(db, codigo: str) -> Dict[str, Any]:
     """Cambia pendiente_validacion → activo y asigna grupo del invitador si hay plaza."""
     with db._lock:
         try:
@@ -1230,7 +1284,7 @@ def listar_aliados_en_espera(db) -> List[Dict[str, Any]]:
         finally:
             conn.close()
 
-def incorporar_aliado_espera(db, codigo: str, grupo_id: Optional[int] = None,
+def _incorporar_aliado_espera_tx(db, codigo: str, grupo_id: Optional[int] = None,
                               admin_codigo: Optional[str] = None) -> Dict[str, Any]:
     """Incorpora un aliado en_espera a un grupo: estado → activo, asigna grupo."""
     codigo = (codigo or '').strip()
