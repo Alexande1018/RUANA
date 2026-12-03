@@ -306,3 +306,16 @@
     .ea-mention-banner { flex-wrap: wrap; }
     .ea-mention-banner__actions { width: 100%; justify-content: space-between; padding-left: 46px; }
 }
+
+/* Móvil: los botones flotantes (barra inferior, «¿Qué profesional necesitas?»,
+   copiloto y ayuda) tapan ~190 px abajo y «Ampliar mi red»/«Cerrar sesión» ~60 px
+   arriba. Con scroll-padding, el salto a un mensaje (#comunidad?m=<id>) y el
+   desplazamiento al final lo dejan entero en la zona visible, también con la
+   zona segura del sistema (env(safe-area-inset-bottom)). */
+@media (max-width: 640px) {
+    :root { --ea-flotantes-alto: 200px; --ea-cabecera-alto: 72px; }
+    html:has(#module-comunidad.is-active) {
+        scroll-padding-top: var(--ea-cabecera-alto);
+        scroll-padding-bottom: calc(var(--ea-flotantes-alto) + env(safe-area-inset-bottom, 0px));
+    }
+}
