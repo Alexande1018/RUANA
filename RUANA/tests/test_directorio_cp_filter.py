@@ -52,7 +52,7 @@ def _forzar_grupo_id(db, codigo, grupo_id, cp):
     conn.close()
 
 
-def test_directorio_excluye_aliados_de_otro_cp_aunque_compartan_grupo(sqlite_db):
+def test_directorio_incluye_aliados_de_otros_grupos_de_la_misma_provincia(sqlite_db):
     grupo_cp_a = _crear_grupo(sqlite_db, "28001", "Grupo A")
     grupo_cp_b = _crear_grupo(sqlite_db, "08001", "Grupo B")
 
@@ -71,18 +71,18 @@ def test_directorio_excluye_aliados_de_otro_cp_aunque_compartan_grupo(sqlite_db)
     assert result02["status"] == "success"
     _crear_activo(sqlite_db, "91003", "Aliado CP B", "08001", grupo_cp_b)
 
-    # Error de datos: aliado de otro CP asignado al grupo de 28001
+    # Aliado de otra localidad de la misma provincia, asignado al grupo territorial de 28001.
     _forzar_grupo_id(sqlite_db, "91003", grupo_cp_a, "08001")
 
     directorio = sqlite_db.listar_aliados_directorio_grupo("91001")
     codigos = {a["codigo"] for a in directorio}
 
     assert "91002" in codigos
-    assert "91003" not in codigos
+    assert "91003" in codigos
     assert "91001" not in codigos
 
 
-def test_directorio_api_respeta_filtro_cp(client, sqlite_db, monkeypatch):
+def test_directorio_api_incluye_otros_cp_de_la_misma_provincia(client, sqlite_db, monkeypatch):
     monkeypatch.setattr(app_module, "get_db", lambda: sqlite_db)
     grupo_id = _crear_grupo(sqlite_db, "28001", "Grupo API")
     _crear_activo(sqlite_db, "92001", "Sesion CP A", "28001", grupo_id)
@@ -101,4 +101,4 @@ def test_directorio_api_respeta_filtro_cp(client, sqlite_db, monkeypatch):
     data = resp.get_json()
     assert data["status"] == "success"
     codigos = {a["codigo"] for a in data["aliados"]}
-    assert "92002" not in codigos
+    assert "92002" in codigos
