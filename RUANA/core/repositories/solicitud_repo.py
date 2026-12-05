@@ -412,6 +412,7 @@ class SolicitudRepo:
             FROM solicitudes s JOIN grupos g ON g.id = s.grupo_id
             WHERE LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
               AND s.estado = 'pendiente'
+              AND COALESCE(s.proximidad_estado, '') != 'pendiente_aprobacion'
               AND TRIM(CAST(s.solicitante_codigo AS TEXT)) != TRIM(?)
               AND (TRIM(CAST(COALESCE(s.asignada_a_codigo, '') AS TEXT)) = ''
                    OR TRIM(CAST(s.asignada_a_codigo AS TEXT)) = TRIM(?))
