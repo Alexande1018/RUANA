@@ -12,6 +12,14 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from core.db_constants import ALIADO_FOTO_PERFIL_COLUMN, SQL_ESTADO_CONTACTO_OCUPADO
 
 
+def _normalizar_provincia(valor: Any) -> str:
+    """Trata etiquetas genéricas de pruebas como provincia no informada."""
+    texto = str(valor or "").strip()
+    if texto.casefold() in {"provincia", "sin provincia", "n/a", "na", "null", "none", "test"}:
+        return ""
+    return texto
+
+
 def _format_nombre_aliado_eliminado(nombre: str) -> str:
     """Etiqueta visible en árbol: conserva el nombre real para el linaje."""
     n = (nombre or "").strip()
@@ -549,7 +557,7 @@ class AliadoRepo:
             (grupo_id,),
         )
         row = cursor.fetchone()
-        return (row[0], row[1]) if row else None
+        return (_normalizar_provincia(row[0]), _normalizar_provincia(row[1])) if row else None
 
     def listar_directorio_provincia(
         self,
