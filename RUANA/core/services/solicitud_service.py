@@ -228,6 +228,20 @@ def _buscar_profesional_grupo(
     )
 
 
+def _buscar_profesional_provincia(
+    db, cursor, provincia: str, oficio: str, excluir_codigo: str,
+    prefer_grupo_id: Any = None,
+) -> Optional[Dict[str, Any]]:
+    if not provincia:
+        return None
+    return _primer_profesional_oficio(
+        db,
+        _repo.select_profesional_provincia_oficio(cursor, provincia, excluir_codigo),
+        oficio,
+        prefer_grupo_id=prefer_grupo_id,
+    )
+
+
 def _notificar_profesional_solicitud(
     db,
     codigo_dest: str,
@@ -260,22 +274,40 @@ def _notificar_grupo_buscando_ayuda(
     solicitud_id: int,
 ) -> None:
     oficio_h = _etiqueta_oficio_humano(oficio)
-    notificacion_service.notificar_grupo_actividad(
-        db,
-        int(grupo_id),
-        "solicitud_buscando_ayuda",
-        "Buscando ayuda",
-        f"{solicitante_nombre} busca un {oficio_h} y no hay ninguno cerca. "
-        f"¿Puedes recomendar a alguien?",
-        metadata={
-            "solicitud_id": int(solicitud_id),
-            "oficio": oficio,
-            "solicitante_codigo": solicitante_codigo,
-            "solicitante_nombre": solicitante_nombre,
-            "origen": "nueva_conexion",
-        },
-        excluir_codigo=solicitante_codigo,
-    )
+    destino = f"{solicitante_nombre} busca un {oficio_h} y no hay ninguno en la provincia. ¿Puedes recomendar a alguien?"
+    conn = None
+    try:
+        conn = db._connect()
+        cursor = conn.cursor()
+        provincia = _repo.select_grupo_provincia(cursor, grupo_id)
+        codigos = _repo.listar_codigos_activos_provincia(
+            cursor, provincia, excluir_codigo=solicitante_codigo
+        ) if provincia else []
+    except Exception:
+        codigos = []
+        provincia = ""
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if not provincia:
+        notificacion_service.notificar_grupo_actividad(
+            db, int(grupo_id), "solicitud_buscando_ayuda", "Buscando ayuda", destino,
+            metadata={"solicitud_id": int(solicitud_id), "oficio": oficio,
+                      "solicitante_codigo": solicitante_codigo,
+                      "solicitante_nombre": solicitante_nombre, "origen": "nueva_conexion"},
+            excluir_codigo=solicitante_codigo,
+        )
+        return
+    for codigo_dest in codigos:
+        notificacion_service.crear_notificacion_aliado(
+            db, codigo_dest, "solicitud_buscando_ayuda", "Buscando ayuda", destino,
+            metadata={"solicitud_id": int(solicitud_id), "oficio": oficio,
+                      "solicitante_codigo": solicitante_codigo,
+                      "solicitante_nombre": solicitante_nombre,
+                      "provincia": provincia, "origen": "nueva_conexion"},
+        )
 
 
 def _notificar_grupo_profesional_contactado(
@@ -388,13 +420,14 @@ def marcar_solicitud_candidato_pendiente(db, solicitud_id: int, codigo_proponent
                     'status': 'error',
                     'message': 'La solicitud ya no está pendiente de candidato',
                 }
-            r2 = _repo.select_aliado_grupo_nombre(cursor, codigo_proponente.strip())
+            r2 = _repo.select_aliado_provincia_nombre(cursor, codigo_proponente.strip())
+            provincia_solicitud = _repo.select_grupo_provincia(cursor, grupo_id)
             if not r2:
                 return {'status': 'error', 'message': 'Aliado no encontrado'}
-            if r2[0] != grupo_id:
+            if not provincia_solicitud or r2[0].casefold() != provincia_solicitud.casefold():
                 return {
                     'status': 'error',
-                    'message': 'Solo un aliado del mismo grupo puede proponer candidato',
+                    'message': 'Solo un aliado de la misma provincia puede proponer candidato',
                 }
             nombre = r2[1] or ''
             rowcount = _repo.update_candidato_pendiente(
@@ -511,11 +544,10 @@ def vincular_solicitud_a_aliado_incorporado(db,
 
 def crear_solicitud_por_codigo(db, codigo: str, oficio: str, descripcion: str) -> Dict[str, Any]:
     """
-    Nueva conexión: primero el profesional del oficio en el grupo actual;
-    si no hay, un único profesional más cercano al CP (pendiente de que el
-    solicitante acepte o pida al grupo que recomiende a alguien);
-    si no hay nadie, queda como «Buscando ayuda» y se avisa solo al grupo.
-    Nunca se envía la solicitud a todos los aliados.
+    Nueva conexión: busca el oficio en toda la provincia y prioriza el grupo
+    territorial del solicitante. Si no encuentra profesional, conserva el flujo
+    de recomendación de proximidad; las solicitudes «Buscando ayuda» se comparten
+    con los aliados de la provincia.
     """
     from core.services import proximidad_service
 
@@ -543,8 +575,9 @@ def crear_solicitud_por_codigo(db, codigo: str, oficio: str, descripcion: str) -
             if 'solicitante_codigo' not in cols:
                 return {'status': 'error', 'message': 'Tabla solicitudes no migrada'}
 
-            local = _buscar_profesional_grupo(
-                db, cursor, grupo_id, oficio, codigo.strip()
+            local = _buscar_profesional_provincia(
+                db, cursor, ctx.get("provincia") or "", oficio, codigo.strip(),
+                prefer_grupo_id=grupo_id,
             )
             if local and local.get("codigo"):
                 sid = _repo.insertar_pendiente(
@@ -636,6 +669,7 @@ def crear_solicitud_por_codigo(db, codigo: str, oficio: str, descripcion: str) -
                     notif_after = {
                         "kind": "buscando",
                         "grupo_id": int(grupo_id),
+                        "provincia": ctx.get("provincia") or "",
                         "codigo": codigo.strip(),
                         "nombre_sol": nombre,
                         "oficio": oficio,
@@ -650,7 +684,7 @@ def crear_solicitud_por_codigo(db, codigo: str, oficio: str, descripcion: str) -
                         "proximidad": None,
                         "proximidad_notificado": False,
                         "mensaje": (
-                            f"No hay {_etiqueta_oficio_humano(oficio)} en tu grupo ni cerca. "
+                            f"No hay {_etiqueta_oficio_humano(oficio)} en tu provincia ni cerca. "
                             "Tu solicitud queda como Buscando ayuda."
                         ),
                     }
@@ -822,9 +856,8 @@ def pedir_recomendacion_grupo_solicitud(db, solicitud_id: int, codigo: str) -> D
 
 
 def listar_solicitudes_activas_por_codigo(db, codigo: str) -> List[Dict[str, Any]]:
-    """Solo mismo grupo, estado pendiente, excluye las propias. GET /api/solicitudes?codigo=.
-    También incluye solicitudes pendientes asignadas a este aliado (p. ej. tras «Conozco a alguien»).
-    """
+    """Solicitudes abiertas de la misma provincia, excluye las propias."""
+
     with db._lock:
         try:
             conn = db._connect()
@@ -839,15 +872,15 @@ def listar_solicitudes_activas_por_codigo(db, codigo: str) -> List[Dict[str, Any
             cols = _repo.columnas_solicitudes(cursor)
             if 'solicitante_codigo' not in cols:
                 return []
+            provincia = _repo.select_grupo_provincia(cursor, grupo_id) if grupo_id is not None else ""
+            if provincia:
+                return _json_safe_rows(_repo.listar_activas_provincia(cursor, codigo, provincia))
             has_asignada = 'asignada_a_codigo' in cols
-            if grupo_id is None and not has_asignada:
-                return []
             if grupo_id is not None and has_asignada:
                 return _json_safe_rows(_repo.listar_activas_grupo_o_asignada(cursor, codigo, grupo_id))
             elif grupo_id is not None:
                 return _json_safe_rows(_repo.listar_activas_grupo(cursor, codigo, grupo_id))
-            else:
-                return _json_safe_rows(_repo.listar_activas_asignadas(cursor, codigo))
+            return _json_safe_rows(_repo.listar_activas_asignadas(cursor, codigo))
         except Exception as e:
             print(f"Error listar_solicitudes_activas_por_codigo: {e}")
             return []
@@ -895,6 +928,9 @@ def listar_solicitudes_historial_grupo_por_codigo(db, codigo: str, limite: int =
             if 'solicitante_codigo' not in cols:
                 return []
             extra = _extra_cols_candidato_asignada(cols)
+            provincia = _repo.select_grupo_provincia(cursor, grupo_id) if grupo_id is not None else ""
+            if provincia:
+                return _json_safe_rows(_repo.listar_historial_provincia(cursor, provincia, limite, extra))
             return _json_safe_rows(_repo.listar_historial_grupo(cursor, grupo_id, limite, extra))
         except Exception as e:
             print(f"Error listar_solicitudes_historial_grupo_por_codigo: {e}")
@@ -946,14 +982,15 @@ def atender_solicitud_por_id(db, solicitud_id: int, codigo: str) -> Dict[str, An
             grupo_id, estado = sol.get("grupo_id"), sol.get("estado")
             if estado != 'pendiente':
                 return {'status': 'error', 'message': 'La solicitud ya fue atendida'}
-            r2 = _repo.select_aliado_grupo_nombre(cursor, codigo.strip())
+            r2 = _repo.select_aliado_provincia_nombre(cursor, codigo.strip())
             if not r2:
                 return {'status': 'error', 'message': 'Aliado no encontrado'}
             asignada = (sol.get("asignada_a_codigo") or "").strip()
-            mismo_grupo = r2[0] == grupo_id
+            provincia_solicitud = _repo.select_grupo_provincia(cursor, grupo_id)
+            misma_provincia = bool(provincia_solicitud and r2[0].casefold() == provincia_solicitud.casefold())
             es_asignado = asignada == codigo.strip()
-            if not mismo_grupo and not es_asignado:
-                return {'status': 'error', 'message': 'Solo el profesional asignado o un aliado del grupo puede atender'}
+            if not misma_provincia and not es_asignado:
+                return {'status': 'error', 'message': 'Solo el profesional asignado o un aliado de la misma provincia puede atender'}
             if asignada and not es_asignado and (sol.get("destino") or "") != DESTINO_BUSCANDO_AYUDA:
                 return {'status': 'error', 'message': 'Esta solicitud ya está asignada a otro profesional'}
             nombre_atendido = r2[1] or ''
