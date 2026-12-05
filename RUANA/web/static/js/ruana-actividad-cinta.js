@@ -83,18 +83,20 @@
     }
   }
 
-  function applyMarqueeTiming(root, marquee) {
+  function applyMarqueeTiming(root, marquee, reduced) {
     if (!root || !marquee) return;
     var track = marquee.querySelector('.ruana-actividad-cinta__track:not(.ruana-actividad-cinta__track--clone)');
     if (!track) return;
     var width = track.offsetWidth;
     if (!width) {
       requestAnimationFrame(function () {
-        applyMarqueeTiming(root, marquee);
+        applyMarqueeTiming(root, marquee, reduced);
       });
       return;
     }
-    var seconds = Math.max(28, Math.round(width / PX_PER_SECOND));
+    // Si el sistema pide reducir movimiento, mantiene el desplazamiento mucho más lento.
+    var pxPerSecond = reduced ? PX_PER_SECOND / 2 : PX_PER_SECOND;
+    var seconds = Math.max(28, Math.round(width / pxPerSecond));
     root.style.setProperty('--ruana-cinta-speed', seconds + 's');
   }
 
@@ -116,9 +118,9 @@
     var reduced = prefersReducedMotion();
     var nowMs = Date.now();
     var trackHtml = buildTrackHtml(items, nowMs);
-    var cloneAttr = reduced ? '' : ' ruana-actividad-cinta__track--clone';
+    var cloneAttr = ' ruana-actividad-cinta__track--clone';
 
-    root.className = 'ruana-actividad-cinta' + (reduced ? ' ruana-actividad-cinta--static' : '');
+    root.className = 'ruana-actividad-cinta';
     root.setAttribute('role', 'region');
     root.setAttribute('aria-label', 'Noticias de actividad RUANA');
     root.setAttribute('aria-live', 'off');
@@ -132,16 +134,14 @@
       '<div class="ruana-actividad-cinta__viewport">' +
         '<div class="ruana-actividad-cinta__marquee">' +
           '<div class="ruana-actividad-cinta__track">' + trackHtml + '</div>' +
-          (reduced ? '' : '<div class="ruana-actividad-cinta__track' + cloneAttr + '" aria-hidden="true">' + trackHtml + '</div>') +
+          '<div class="ruana-actividad-cinta__track' + cloneAttr + '" aria-hidden="true">' + trackHtml + '</div>' +
         '</div>' +
       '</div>';
 
-    if (!reduced) {
-      var marquee = root.querySelector('.ruana-actividad-cinta__marquee');
-      requestAnimationFrame(function () {
-        applyMarqueeTiming(root, marquee);
-      });
-    }
+    var marquee = root.querySelector('.ruana-actividad-cinta__marquee');
+    requestAnimationFrame(function () {
+      applyMarqueeTiming(root, marquee, reduced);
+    });
   }
 
   global.RuanaActividadCinta = {
