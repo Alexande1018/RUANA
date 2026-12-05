@@ -161,7 +161,8 @@
           var nombre = (p.nombre || '').toLowerCase();
           var oficio = (p.oficio || '').toLowerCase();
           var zona = (p.zona || p.codigo_postal || '').toLowerCase();
-          return nombre.includes(query) || oficio.includes(query) || zona.includes(query);
+          var ciudad = (p.ciudad || '').toLowerCase();
+          return nombre.includes(query) || oficio.includes(query) || zona.includes(query) || ciudad.includes(query);
         })
       : profesionalesDisponibles;
 
@@ -180,7 +181,10 @@
       var esIncompleto = prof.perfil_incompleto === true;
       var nombre = prof.nombre || '(sin nombre)';
       var oficio = prof.oficio || '(sin oficio)';
-      var zona = prof.zona || prof.codigo_postal || '(sin zona)';
+      var cp = prof.codigo_postal || '';
+      var zona = prof.ciudad
+        ? (prof.ciudad + (cp ? ' · CP ' + cp : ''))
+        : (prof.zona || cp || '(sin zona)');
       var descripcionServicio = (prof.descripcion_servicio || prof.descripcion || '').trim();
       var badgeTexto = tieneConversacion ? 'Negociación activa' : (esIncompleto ? 'Perfil incompleto' : 'DISPONIBLE');
       var scoreMeta = scoreEtiquetaMeta(prof.score, prof.estado_ruana);
