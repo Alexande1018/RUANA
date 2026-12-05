@@ -11,7 +11,7 @@ def test_directorio_vacio_reutiliza_el_mensaje_de_fundador():
     inicio = (ROOT / "web/static/js/aliado-inicio-module.js").read_text(encoding="utf-8")
     directorio = (ROOT / "web/static/js/aliado-directorio-module.js").read_text(encoding="utf-8")
     mensaje = (
-        "Todavía no hay más profesionales en tu grupo. Invita a 2 o 3 profesionales "
+        "Todavía no hay más profesionales en tu provincia. Invita a 2 o 3 profesionales "
         "de confianza de otros oficios: cuantos más seamos, más encargos nos podremos pasar."
     )
     assert mensaje in inicio

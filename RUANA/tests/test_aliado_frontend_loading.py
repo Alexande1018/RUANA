@@ -186,7 +186,7 @@ def test_aliado_solicitudes_module_is_wired():
     assert "Aceptar solicitud" in solicitudes_js
     assert "btn-aceptar-proximidad" in solicitudes_js
     assert "pedir-recomendacion-grupo" in solicitudes_js
-    assert "Pedir al grupo que recomienden a alguien" in solicitudes_js
+    assert "Pedir a los aliados de tu provincia que recomienden a alguien" in solicitudes_js
     assert "btn-invitar-cercano" in solicitudes_js
     assert "Invita a alguien que conozcas más cerca de tu CP" in solicitudes_js
     assert "generarCodigoInvitarCercanoCp" in solicitudes_js

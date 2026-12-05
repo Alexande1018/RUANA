@@ -898,8 +898,8 @@ def listar_aliados(db, filtro_postal: str = None) -> List[Dict[str, Any]]:
 
 def listar_aliados_directorio_grupo(db, codigo_aliado: str) -> List[Dict[str, Any]]:
     """
-    Lista profesionales activos de la misma ciudad y provincia, aunque pertenezcan
-    a distintos grupos territoriales. Si el grupo no tiene ciudad completa,
+    Lista profesionales activos de la misma provincia, aunque pertenezcan
+    a distintos municipios y grupos territoriales. Si el grupo no tiene provincia,
     conserva el filtro territorial por grupo y código postal.
     Excluye al propio aliado. Solo activos / pendiente_validacion.
     """
@@ -919,23 +919,23 @@ def listar_aliados_directorio_grupo(db, codigo_aliado: str) -> List[Dict[str, An
             estados_ok = ('activo', 'pendiente_validacion')
             select_cols = (
                 f"a.id, a.codigo, a.nombre, a.marca, a.oficio, a.codigo_postal, a.grupo_id, "
-                f"a.estado, a.score, a.descripcion_servicio, a.{ALIADO_FOTO_PERFIL_COLUMN}, a.creado_en"
+                f"a.estado, a.score, a.descripcion_servicio, a.{ALIADO_FOTO_PERFIL_COLUMN}, a.creado_en, "
+                f"g.ciudad AS ciudad, g.provincia AS provincia"
             )
 
             cp_filtro = codigo_postal
-            ciudad_filtro = provincia_filtro = ''
+            provincia_filtro = ''
             if grupo_id is not None:
                 grupo_ubicacion = _repo.select_ciudad_provincia_grupo(cursor, grupo_id)
                 if grupo_ubicacion:
-                    ciudad_filtro = (grupo_ubicacion[0] or '').strip()
                     provincia_filtro = (grupo_ubicacion[1] or '').strip()
                 cp_grupo = _repo.select_codigo_postal_grupo(cursor, grupo_id)
                 if cp_grupo and str(cp_grupo).strip() and str(cp_grupo).strip() != '__MADRE__':
                     cp_filtro = str(cp_grupo).strip()
 
-            if grupo_id is not None and ciudad_filtro and provincia_filtro:
-                rows = _repo.listar_directorio_ciudad(
-                    cursor, select_cols, codigo_excluir, ciudad_filtro, provincia_filtro, estados_ok,
+            if grupo_id is not None and provincia_filtro:
+                rows = _repo.listar_directorio_provincia(
+                    cursor, select_cols, codigo_excluir, provincia_filtro, estados_ok,
                 )
             elif grupo_id is not None and cp_filtro:
                 rows = _repo.listar_directorio_grupo_con_cp(
