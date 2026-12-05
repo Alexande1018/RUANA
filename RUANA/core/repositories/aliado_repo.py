@@ -542,6 +542,40 @@ class AliadoRepo:
             return 0, 0
         return int(row[0] or 0), int(row[1] or 0)
 
+    def select_ciudad_provincia_grupo(self, cursor, grupo_id: int) -> Optional[Tuple[Any, Any]]:
+        """Ciudad y provincia del grupo que determina el alcance del directorio."""
+        cursor.execute(
+            "SELECT ciudad, provincia FROM grupos WHERE id = ? AND estado = 'activo'",
+            (grupo_id,),
+        )
+        row = cursor.fetchone()
+        return (row[0], row[1]) if row else None
+
+    def listar_directorio_ciudad(
+        self,
+        cursor,
+        select_cols: str,
+        codigo_excluir: str,
+        ciudad: str,
+        provincia: str,
+        estados_ok: Sequence[str],
+    ) -> List[Any]:
+        """Lista aliados visibles de todos los grupos territoriales de una ciudad."""
+        cursor.execute(
+            f"""
+            SELECT {select_cols}
+            FROM aliados a
+            INNER JOIN grupos g ON g.id = a.grupo_id
+            WHERE a.estado IN (?, ?) AND a.codigo != ?
+              AND LOWER(TRIM(COALESCE(g.ciudad, ''))) = LOWER(TRIM(?))
+              AND LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
+              AND g.estado = 'activo'
+            ORDER BY a.nombre
+            """,
+            (estados_ok[0], estados_ok[1], codigo_excluir, ciudad, provincia),
+        )
+        return cursor.fetchall()
+
     def listar_directorio_grupo_con_cp(
         self,
         cursor,

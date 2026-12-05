@@ -1,6 +1,6 @@
 /**
  * Módulo PrivatePanel `directorio` (Campamento Base).
- * Lista de profesionales del grupo, búsqueda y meta de score/etiqueta.
+ * Lista de profesionales de la ciudad, búsqueda y meta de score/etiqueta.
  * PrivatePanel conserva fachadas delgadas que delegan aquí.
  * Contactar / abrir chat siguen en PrivatePanel (callbacks desde render).
  */
@@ -79,12 +79,12 @@
   }
 
   /**
-   * Directorio sin otros profesionales: mismo texto que el banner de fundador.
+   * Directorio sin otros profesionales: mensaje de inicio de zona.
    * Si el vacío viene de la búsqueda, el mensaje es otro y no invita.
    */
   var DIRECTORIO_MENSAJE_FUNDADOR_TITULO = 'Eres el primero de tu zona';
-  var DIRECTORIO_MENSAJE_FUNDADOR = 'Todavía no hay más profesionales en tu grupo. Invita a 2 o 3 profesionales de confianza de otros oficios: cuantos más seamos, más encargos nos podremos pasar.';
-  var DIRECTORIO_SIN_RESULTADOS = 'Ningún profesional de tu grupo coincide con la búsqueda.';
+  var DIRECTORIO_MENSAJE_FUNDADOR = 'Todavía no hay más profesionales en tu ciudad. Invita a 2 o 3 profesionales de confianza de otros oficios: cuantos más seamos, más encargos nos podremos pasar.';
+  var DIRECTORIO_SIN_RESULTADOS = 'Ningún profesional de tu ciudad coincide con la búsqueda.';
 
   function estadoDirectorioVacio(query) {
     var q = String(query || '').trim();
@@ -268,7 +268,7 @@
             '</div></div>' +
             '<div class="profesional-badge ruana-badge observacion"><span class="ruana-badge-dot"></span>Cercano</div>' +
           '</div>' +
-          '<p class="profesional-descripcion">No hay este oficio en tu grupo. Puedes solicitar contacto al profesional más cercano; no verás el directorio de su grupo.</p>' +
+          '<p class="profesional-descripcion">No hay este oficio en tu ciudad. Puedes solicitar contacto a un profesional de una zona cercana.</p>' +
           '<div class="profesional-acciones">' +
             '<button type="button" class="btn-solicitar-proximidad">Solicitar contacto</button>' +
           '</div>';

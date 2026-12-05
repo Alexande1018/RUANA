@@ -898,9 +898,10 @@ def listar_aliados(db, filtro_postal: str = None) -> List[Dict[str, Any]]:
 
 def listar_aliados_directorio_grupo(db, codigo_aliado: str) -> List[Dict[str, Any]]:
     """
-    Lista profesionales del mismo grupo territorial y código postal que el aliado.
+    Lista profesionales activos de la misma ciudad y provincia, aunque pertenezcan
+    a distintos grupos territoriales. Si el grupo no tiene ciudad completa,
+    conserva el filtro territorial por grupo y código postal.
     Excluye al propio aliado. Solo activos / pendiente_validacion.
-    No mezcla aliados de otros grupos ni de otros CP.
     """
     codigo_busqueda = (codigo_aliado or '').strip()
     aliado = db.obtener_aliado_por_codigo(codigo_busqueda)
@@ -922,12 +923,21 @@ def listar_aliados_directorio_grupo(db, codigo_aliado: str) -> List[Dict[str, An
             )
 
             cp_filtro = codigo_postal
+            ciudad_filtro = provincia_filtro = ''
             if grupo_id is not None:
+                grupo_ubicacion = _repo.select_ciudad_provincia_grupo(cursor, grupo_id)
+                if grupo_ubicacion:
+                    ciudad_filtro = (grupo_ubicacion[0] or '').strip()
+                    provincia_filtro = (grupo_ubicacion[1] or '').strip()
                 cp_grupo = _repo.select_codigo_postal_grupo(cursor, grupo_id)
                 if cp_grupo and str(cp_grupo).strip() and str(cp_grupo).strip() != '__MADRE__':
                     cp_filtro = str(cp_grupo).strip()
 
-            if grupo_id is not None and cp_filtro:
+            if grupo_id is not None and ciudad_filtro and provincia_filtro:
+                rows = _repo.listar_directorio_ciudad(
+                    cursor, select_cols, codigo_excluir, ciudad_filtro, provincia_filtro, estados_ok,
+                )
+            elif grupo_id is not None and cp_filtro:
                 rows = _repo.listar_directorio_grupo_con_cp(
                     cursor, select_cols, codigo_excluir, grupo_id, cp_filtro, estados_ok,
                 )
