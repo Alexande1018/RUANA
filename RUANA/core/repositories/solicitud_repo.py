@@ -11,6 +11,14 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
+def _normalizar_provincia(valor: Any) -> str:
+    """No trata una etiqueta genérica de prueba como una provincia real."""
+    texto = str(valor or "").strip()
+    if texto.casefold() in {"provincia", "sin provincia", "n/a", "na", "null", "none", "test"}:
+        return ""
+    return texto
+
+
 def _row_profesional(r: Any) -> Dict[str, Any]:
     if hasattr(r, "keys"):
         data = dict(r)
@@ -78,7 +86,7 @@ class SolicitudRepo:
             "grupo_id": row[0],
             "nombre": row[1] or "",
             "codigo_postal": (row[2] or "").strip() if row[2] is not None else "",
-            "provincia": (row[3] or "").strip() if len(row) > 3 and row[3] is not None else "",
+            "provincia": _normalizar_provincia(row[3]) if len(row) > 3 else "",
         }
 
     def select_grupo_provincia(self, cursor, grupo_id: Any) -> str:
@@ -87,7 +95,7 @@ class SolicitudRepo:
             (grupo_id,),
         )
         row = cursor.fetchone()
-        return str(row[0] or "").strip() if row else ""
+        return _normalizar_provincia(row[0]) if row else ""
 
     def select_aliado_provincia_nombre(self, cursor, codigo: str) -> Optional[Tuple[str, str]]:
         cursor.execute(
@@ -99,7 +107,7 @@ class SolicitudRepo:
             (str(codigo or "").strip(),),
         )
         row = cursor.fetchone()
-        return (str(row[0] or "").strip(), str(row[1] or "")) if row else None
+        return (_normalizar_provincia(row[0]), str(row[1] or "")) if row else None
 
     def select_aliado_grupo_id(self, cursor, codigo: str) -> Optional[Any]:
         cursor.execute("SELECT grupo_id FROM aliados WHERE codigo = ?", (codigo,))
