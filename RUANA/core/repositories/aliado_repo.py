@@ -551,28 +551,26 @@ class AliadoRepo:
         row = cursor.fetchone()
         return (row[0], row[1]) if row else None
 
-    def listar_directorio_ciudad(
+    def listar_directorio_provincia(
         self,
         cursor,
         select_cols: str,
         codigo_excluir: str,
-        ciudad: str,
         provincia: str,
         estados_ok: Sequence[str],
     ) -> List[Any]:
-        """Lista aliados visibles de todos los grupos territoriales de una ciudad."""
+        """Lista aliados visibles de todos los grupos territoriales de una provincia."""
         cursor.execute(
             f"""
             SELECT {select_cols}
             FROM aliados a
             INNER JOIN grupos g ON g.id = a.grupo_id
             WHERE a.estado IN (?, ?) AND a.codigo != ?
-              AND LOWER(TRIM(COALESCE(g.ciudad, ''))) = LOWER(TRIM(?))
               AND LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
               AND g.estado = 'activo'
             ORDER BY a.nombre
             """,
-            (estados_ok[0], estados_ok[1], codigo_excluir, ciudad, provincia),
+            (estados_ok[0], estados_ok[1], codigo_excluir, provincia),
         )
         return cursor.fetchall()
 
