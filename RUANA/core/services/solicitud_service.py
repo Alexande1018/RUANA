@@ -228,20 +228,6 @@ def _buscar_profesional_grupo(
     )
 
 
-def _buscar_profesional_provincia(
-    db, cursor, provincia: str, oficio: str, excluir_codigo: str,
-    prefer_grupo_id: Any = None,
-) -> Optional[Dict[str, Any]]:
-    if not provincia:
-        return None
-    return _primer_profesional_oficio(
-        db,
-        _repo.select_profesional_provincia_oficio(cursor, provincia, excluir_codigo),
-        oficio,
-        prefer_grupo_id=prefer_grupo_id,
-    )
-
-
 def _notificar_profesional_solicitud(
     db,
     codigo_dest: str,
@@ -422,9 +408,15 @@ def marcar_solicitud_candidato_pendiente(db, solicitud_id: int, codigo_proponent
                 }
             r2 = _repo.select_aliado_provincia_nombre(cursor, codigo_proponente.strip())
             provincia_solicitud = _repo.select_grupo_provincia(cursor, grupo_id)
-            if not r2:
+            aliado_solicitante = _repo.select_aliado_grupo_nombre(cursor, codigo_proponente.strip())
+            if not r2 or not aliado_solicitante:
                 return {'status': 'error', 'message': 'Aliado no encontrado'}
-            if not provincia_solicitud or r2[0].casefold() != provincia_solicitud.casefold():
+            misma_zona = (
+                r2[0].casefold() == provincia_solicitud.casefold()
+                if provincia_solicitud
+                else aliado_solicitante[0] == grupo_id
+            )
+            if not misma_zona:
                 return {
                     'status': 'error',
                     'message': 'Solo un aliado de la misma provincia puede proponer candidato',
@@ -575,9 +567,8 @@ def crear_solicitud_por_codigo(db, codigo: str, oficio: str, descripcion: str) -
             if 'solicitante_codigo' not in cols:
                 return {'status': 'error', 'message': 'Tabla solicitudes no migrada'}
 
-            local = _buscar_profesional_provincia(
-                db, cursor, ctx.get("provincia") or "", oficio, codigo.strip(),
-                prefer_grupo_id=grupo_id,
+            local = _buscar_profesional_grupo(
+                db, cursor, grupo_id, oficio, codigo.strip()
             )
             if local and local.get("codigo"):
                 sid = _repo.insertar_pendiente(
@@ -983,13 +974,18 @@ def atender_solicitud_por_id(db, solicitud_id: int, codigo: str) -> Dict[str, An
             if estado != 'pendiente':
                 return {'status': 'error', 'message': 'La solicitud ya fue atendida'}
             r2 = _repo.select_aliado_provincia_nombre(cursor, codigo.strip())
-            if not r2:
+            aliado_solicitante = _repo.select_aliado_grupo_nombre(cursor, codigo.strip())
+            if not r2 or not aliado_solicitante:
                 return {'status': 'error', 'message': 'Aliado no encontrado'}
             asignada = (sol.get("asignada_a_codigo") or "").strip()
             provincia_solicitud = _repo.select_grupo_provincia(cursor, grupo_id)
-            misma_provincia = bool(provincia_solicitud and r2[0].casefold() == provincia_solicitud.casefold())
+            misma_zona = (
+                r2[0].casefold() == provincia_solicitud.casefold()
+                if provincia_solicitud
+                else aliado_solicitante[0] == grupo_id
+            )
             es_asignado = asignada == codigo.strip()
-            if not misma_provincia and not es_asignado:
+            if not misma_zona and not es_asignado:
                 return {'status': 'error', 'message': 'Solo el profesional asignado o un aliado de la misma provincia puede atender'}
             if asignada and not es_asignado and (sol.get("destino") or "") != DESTINO_BUSCANDO_AYUDA:
                 return {'status': 'error', 'message': 'Esta solicitud ya está asignada a otro profesional'}
