@@ -919,7 +919,8 @@ def listar_aliados_directorio_grupo(db, codigo_aliado: str) -> List[Dict[str, An
             estados_ok = ('activo', 'pendiente_validacion')
             select_cols = (
                 f"a.id, a.codigo, a.nombre, a.marca, a.oficio, a.codigo_postal, a.grupo_id, "
-                f"a.estado, a.score, a.descripcion_servicio, a.{ALIADO_FOTO_PERFIL_COLUMN}, a.creado_en"
+                f"a.estado, a.score, a.descripcion_servicio, a.{ALIADO_FOTO_PERFIL_COLUMN}, a.creado_en, "
+                f"g.ciudad AS ciudad, g.provincia AS provincia"
             )
 
             cp_filtro = codigo_postal
