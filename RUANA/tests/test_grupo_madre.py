@@ -67,7 +67,7 @@ def test_cp_con_territorial_mantiene_flujo_actual(sqlite_db):
     assert _grupo_tipo(sqlite_db, aliado["grupo_id"]) == "territorial"
 
 
-def test_directorio_no_mezcla_cps_distintos(sqlite_db):
+def test_directorio_agrupa_cps_de_la_misma_provincia(sqlite_db):
     _crear(sqlite_db, "52001", cp="03001")
     _crear(sqlite_db, "52002", oficio="Fontanería y fontanería-gas", cp="03003")
     _set_activo(sqlite_db, "52001")
@@ -75,10 +75,10 @@ def test_directorio_no_mezcla_cps_distintos(sqlite_db):
 
     directorio = sqlite_db.listar_aliados_directorio_grupo("52001")
     codigos = {a["codigo"] for a in directorio}
-    assert "52002" not in codigos
+    assert "52002" in codigos
 
 
-def test_directorio_territorial_sigue_filtrando_por_cp(sqlite_db):
+def test_directorio_territorial_excluye_otras_provincias(sqlite_db):
     gid = sqlite_db.crear_grupo_en_cp("28001", "Madrid", "Madrid")
     assert isinstance(gid, dict) and gid.get("id")
     grupo_id = gid["id"]
@@ -86,6 +86,8 @@ def test_directorio_territorial_sigue_filtrando_por_cp(sqlite_db):
     _crear(sqlite_db, "53002", oficio="Fontanería", cp="28002")
     _set_activo(sqlite_db, "53001")
     _set_activo(sqlite_db, "53002")
+    _crear(sqlite_db, "53003", oficio="Electricidad", cp="03003")
+    _set_activo(sqlite_db, "53003")
 
     conn = sqlite_db._connect()
     cur = conn.cursor()
@@ -95,7 +97,8 @@ def test_directorio_territorial_sigue_filtrando_por_cp(sqlite_db):
 
     directorio = sqlite_db.listar_aliados_directorio_grupo("53001")
     codigos = {a["codigo"] for a in directorio}
-    assert "53002" not in codigos
+    assert "53002" in codigos
+    assert "53003" not in codigos
 
 
 def test_mismo_oficio_en_cp_sin_plaza_va_a_espera(sqlite_db):
