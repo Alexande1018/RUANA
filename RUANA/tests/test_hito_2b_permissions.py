@@ -37,8 +37,8 @@ class Hito2BFakeDB:
         self.calls.append(("codigo_existe", codigo))
         return codigo == "A0001"
 
-    def obtener_solicitudes_grupo(self, codigo_postal):
-        self.calls.append(("obtener_solicitudes_grupo", codigo_postal))
+    def obtener_solicitudes_operativas(self, codigo):
+        self.calls.append(("obtener_solicitudes_operativas", codigo))
         return []
 
     def score_a_estado(self, score):

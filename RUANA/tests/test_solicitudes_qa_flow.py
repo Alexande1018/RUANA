@@ -113,3 +113,110 @@ def test_json_safe_row_serializa_fechas_para_el_panel():
     assert row["created_at"] == "2026-08-20T09:30:00"
     assert row["atendido_at"] == "2026-08-19"
     assert row["estado"] == "pendiente"
+
+
+def _alta_vista_solicitudes(cursor, codigo, cp, provincia, grupo_id=None):
+    if grupo_id is None:
+        cursor.execute(
+            "INSERT INTO grupos (nombre, codigo_postal, provincia, estado, tipo) "
+            "VALUES (?, ?, ?, 'activo', 'territorial')",
+            (f"Grupo {cp}", cp, provincia),
+        )
+        grupo_id = cursor.lastrowid
+    cursor.execute(
+        "INSERT INTO aliados (codigo, nombre, oficio, codigo_postal, grupo_id, estado) "
+        "VALUES (?, ?, ?, ?, ?, 'activo')",
+        (codigo, f"Profesional {codigo}", "Electricidad", cp, grupo_id),
+    )
+    return grupo_id
+
+
+@pytest.mark.parametrize("estado", ["atendida", "candidato_pendiente", "contestada"])
+def test_historial_api_respeta_audiencia_provincial(
+    client, sqlite_db, monkeypatch, session_headers, estado
+):
+    from RUANA.web import app as app_module
+
+    monkeypatch.setattr(app_module, "get_db", lambda: sqlite_db)
+    conn = sqlite_db._connect()
+    cur = conn.cursor()
+    grupo = _alta_vista_solicitudes(cur, "PRIV01", "03014", "Alicante")
+    _alta_vista_solicitudes(cur, "PRIV02", "03110", " Alicante ")
+    _alta_vista_solicitudes(cur, "PRIV03", "46003", "Valencia")
+    _alta_vista_solicitudes(cur, "PRIV04", "46007", "Valencia")
+    _alta_vista_solicitudes(cur, "PRIV05", "03014", "Alicante", grupo)
+    casos = [
+        ("directa", "profesional_grupo", "PRIV03"),
+        ("abierta", "buscando_ayuda", None),
+        ("legado", None, None),
+        ("abierta asignada", "buscando_ayuda", "PRIV03"),
+    ]
+    ids = {}
+    for etiqueta, destino, asignada in casos:
+        cur.execute(
+            "INSERT INTO solicitudes "
+            "(grupo_id, solicitante_codigo, solicitante_nombre, oficio, descripcion, "
+            "estado, destino, asignada_a_codigo) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (grupo, "PRIV01", "Solicitante de prueba", "Pintura", etiqueta, estado,
+             destino, asignada),
+        )
+        ids[etiqueta] = cur.lastrowid
+    cur.execute(
+        "INSERT INTO solicitudes (grupo_id, solicitante_codigo, solicitante_nombre, "
+        "oficio, descripcion, estado, destino, asignada_a_codigo) "
+        "VALUES (?, ?, ?, ?, ?, 'pendiente', 'proximidad', ?)",
+        (grupo, "PRIV01", "Solicitante de prueba", "Pintura", "activa directa", "PRIV03"),
+    )
+    pendiente = cur.lastrowid
+    conn.commit()
+    conn.close()
+
+    vistas = {
+        codigo: _get_solicitudes(client, session_headers("aliado", codigo))
+        for codigo in ("PRIV01", "PRIV02", "PRIV03", "PRIV04", "PRIV05")
+    }
+    historiales = {
+        codigo: {s["id"] for s in vista["historial"]}
+        for codigo, vista in vistas.items()
+    }
+    assert historiales["PRIV01"] == set(ids.values())
+    assert historiales["PRIV02"] == {ids["abierta"]}
+    assert historiales["PRIV03"] == {ids["directa"], ids["abierta asignada"]}
+    assert historiales["PRIV04"] == set()
+    assert historiales["PRIV05"] == {ids["abierta"]}
+    assert {s["id"] for s in vistas["PRIV03"]["entrantes"]} == {pendiente}
+    assert vistas["PRIV02"]["entrantes"] == []
+    for codigo, esperados in (
+        ("PRIV01", {pendiente}), ("PRIV03", {pendiente}), ("PRIV05", set())
+    ):
+        perfil = client.get(
+            f"/api/aliados/obtener-por-codigo/{codigo}",
+            headers=session_headers("aliado", codigo),
+        )
+        assert perfil.status_code == 200
+        assert {s["id"] for s in perfil.get_json()["solicitudes"]} == esperados
+
+
+def test_historial_api_sin_provincia_no_abre_solicitudes_privadas(
+    client, sqlite_db, monkeypatch, session_headers
+):
+    from RUANA.web import app as app_module
+
+    monkeypatch.setattr(app_module, "get_db", lambda: sqlite_db)
+    conn = sqlite_db._connect()
+    cur = conn.cursor()
+    grupo = _alta_vista_solicitudes(cur, "LG001", "03014", "")
+    _alta_vista_solicitudes(cur, "LG002", "03014", "", grupo)
+    _alta_vista_solicitudes(cur, "LG003", "03014", "", grupo)
+    cur.execute(
+        "INSERT INTO solicitudes (grupo_id, solicitante_codigo, solicitante_nombre, "
+        "oficio, descripcion, estado, destino, asignada_a_codigo) "
+        "VALUES (?, ?, ?, ?, ?, 'atendida', 'profesional_grupo', ?)",
+        (grupo, "LG001", "Solicitante de prueba", "Pintura", "Prueba", "LG002"),
+    )
+    privada = cur.lastrowid
+    conn.commit()
+    conn.close()
+    assert _get_solicitudes(client, session_headers("aliado", "LG003"))["historial"] == []
+    participante = _get_solicitudes(client, session_headers("aliado", "LG002"))
+    assert [s["id"] for s in participante["historial"]] == [privada]

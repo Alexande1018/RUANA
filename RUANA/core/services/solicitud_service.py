@@ -904,14 +904,17 @@ def listar_solicitudes_propias_por_codigo(db, codigo: str) -> List[Dict[str, Any
 
 
 def listar_solicitudes_historial_grupo_por_codigo(db, codigo: str, limite: int = 50) -> List[Dict[str, Any]]:
-    """Historial del grupo: atendidas, candidato pendiente y estados cerrados (sin pendientes activas)."""
+    """Historial visible para el aliado: solicitudes compartidas y solicitudes propias o asignadas."""
     with db._lock:
         try:
             conn = db._connect()
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             _try_expirar_candidatos(db, conn, cursor)
-            aliado = _repo.select_aliado_grupo_nombre(cursor, str(codigo or "").strip())
+            codigo = str(codigo or "").strip()
+            if not codigo:
+                return []
+            aliado = _repo.select_aliado_grupo_nombre(cursor, codigo)
             if not aliado or aliado[0] is None:
                 return []
             grupo_id = aliado[0]
@@ -921,8 +924,8 @@ def listar_solicitudes_historial_grupo_por_codigo(db, codigo: str, limite: int =
             extra = _extra_cols_candidato_asignada(cols)
             provincia = _repo.select_grupo_provincia(cursor, grupo_id) if grupo_id is not None else ""
             if provincia:
-                return _json_safe_rows(_repo.listar_historial_provincia(cursor, provincia, limite, extra))
-            return _json_safe_rows(_repo.listar_historial_grupo(cursor, grupo_id, limite, extra))
+                return _json_safe_rows(_repo.listar_historial_provincia(cursor, codigo, provincia, limite, extra))
+            return _json_safe_rows(_repo.listar_historial_grupo(cursor, codigo, grupo_id, limite, extra))
         except Exception as e:
             print(f"Error listar_solicitudes_historial_grupo_por_codigo: {e}")
             return []
@@ -951,12 +954,15 @@ def obtener_solicitudes_grupo(db, codigo_postal: str) -> List[Dict[str, Any]]:
 
 
 def obtener_solicitudes_operativas(db, codigo_aliado: str) -> List[Dict[str, Any]]:
-    """Solicitudes visibles del código postal del aliado (grupo territorial)."""
-    aliado = db.obtener_aliado_por_codigo((codigo_aliado or '').strip())
-    if not aliado:
+    """Solicitudes pendientes del aliado y las que tiene permiso para atender."""
+    codigo = str(codigo_aliado or "").strip()
+    if not codigo:
         return []
-    cp = (aliado.get('codigo_postal') or '').strip()
-    return obtener_solicitudes_grupo(db, cp)
+    propias = [
+        solicitud for solicitud in listar_solicitudes_propias_por_codigo(db, codigo)
+        if solicitud.get("estado") == "pendiente"
+    ]
+    return propias + listar_solicitudes_activas_por_codigo(db, codigo)
 
 
 def atender_solicitud_por_id(db, solicitud_id: int, codigo: str) -> Dict[str, Any]:

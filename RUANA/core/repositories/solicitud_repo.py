@@ -418,34 +418,67 @@ class SolicitudRepo:
                    s.proximidad_codigo, s.proximidad_nombre, s.proximidad_cp,
                    s.proximidad_zona, s.proximidad_estado
             FROM solicitudes s JOIN grupos g ON g.id = s.grupo_id
-            WHERE LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
-              AND s.estado = 'pendiente'
+            WHERE s.estado = 'pendiente'
               AND COALESCE(s.proximidad_estado, '') != 'pendiente_aprobacion'
               AND TRIM(CAST(s.solicitante_codigo AS TEXT)) != TRIM(?)
-              AND (TRIM(CAST(COALESCE(s.asignada_a_codigo, '') AS TEXT)) = ''
-                   OR TRIM(CAST(s.asignada_a_codigo AS TEXT)) = TRIM(?))
+              AND (
+                   TRIM(CAST(s.asignada_a_codigo AS TEXT)) = TRIM(?)
+                   OR (
+                       LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
+                       AND s.destino = 'buscando_ayuda'
+                       AND TRIM(COALESCE(CAST(s.asignada_a_codigo AS TEXT), '')) = ''
+                   )
+              )
             ORDER BY s.created_at DESC
             """,
-            (provincia, codigo, codigo),
+            (codigo, codigo, provincia),
         )
         return [dict(r) for r in cursor.fetchall()]
 
-    def listar_historial_provincia(
-        self, cursor, provincia: str, limite: int, extra_cols: str = ""
+    def _listar_historial_visible(
+        self, cursor, codigo: str, limite: int, extra_cols: str,
+        provincia: Optional[str] = None, grupo_id: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
+        if not str(codigo or "").strip():
+            return []
+        # La audiencia no se deduce del estado. Los registros sin destino
+        # explícito y los ya asignados no se comparten con el territorio.
+        alcance = (
+            "LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))"
+            if provincia is not None else "s.grupo_id = ?"
+        )
+        territorio = provincia if provincia is not None else grupo_id
         cursor.execute(
             f"""
             SELECT s.id, s.grupo_id, s.solicitante_codigo, s.solicitante_nombre,
                    s.oficio, s.descripcion, s.estado, s.created_at,
                    s.atendido_por_codigo, s.atendido_por_nombre, s.atendido_at{extra_cols}
-            FROM solicitudes s JOIN grupos g ON g.id = s.grupo_id
-            WHERE LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
-              AND s.estado IN ('atendida', 'candidato_pendiente', 'contestada')
+            FROM solicitudes s LEFT JOIN grupos g ON g.id = s.grupo_id
+            WHERE s.estado IN ('atendida', 'candidato_pendiente', 'contestada')
+              AND (
+                   TRIM(?) IN (
+                       TRIM(COALESCE(CAST(s.solicitante_codigo AS TEXT), '')),
+                       TRIM(COALESCE(CAST(s.asignada_a_codigo AS TEXT), '')),
+                       TRIM(COALESCE(CAST(s.atendido_por_codigo AS TEXT), ''))
+                   )
+                   OR (
+                       {alcance}
+                       AND s.destino = 'buscando_ayuda'
+                       AND TRIM(COALESCE(CAST(s.asignada_a_codigo AS TEXT), '')) = ''
+                   )
+              )
             ORDER BY s.created_at DESC LIMIT ?
             """,
-            (provincia, limite),
+            (codigo, territorio, limite),
         )
         return [dict(r) for r in cursor.fetchall()]
+
+    def listar_historial_provincia(
+        self, cursor, codigo: str, provincia: str, limite: int, extra_cols: str = ""
+    ) -> List[Dict[str, Any]]:
+        return self._listar_historial_visible(
+            cursor, codigo, limite, extra_cols, provincia=provincia
+        )
 
     def listar_activas_grupo_o_asignada(
         self, cursor, codigo: str, grupo_id: Any
@@ -519,21 +552,11 @@ class SolicitudRepo:
         return [dict(r) for r in cursor.fetchall()]
 
     def listar_historial_grupo(
-        self, cursor, grupo_id: Any, limite: int, extra_cols: str = ""
+        self, cursor, codigo: str, grupo_id: Any, limite: int, extra_cols: str = ""
     ) -> List[Dict[str, Any]]:
-        cursor.execute(
-            f"""
-            SELECT id, grupo_id, solicitante_codigo, solicitante_nombre, oficio, descripcion, estado, created_at,
-                   atendido_por_codigo, atendido_por_nombre, atendido_at{extra_cols}
-            FROM solicitudes
-            WHERE grupo_id = ?
-              AND estado IN ('atendida', 'candidato_pendiente', 'contestada')
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
-            (grupo_id, limite),
+        return self._listar_historial_visible(
+            cursor, codigo, limite, extra_cols, grupo_id=grupo_id
         )
-        return [dict(r) for r in cursor.fetchall()]
 
     def listar_pendientes_por_cp(
         self, cursor, codigo_postal: str
