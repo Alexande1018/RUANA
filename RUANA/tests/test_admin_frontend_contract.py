@@ -324,7 +324,7 @@ def test_admin_red_module_is_wired():
     red_js = (root / "static" / "js" / "admin-red-module.js").read_text(encoding="utf-8")
     modules_js = (root / "static" / "js" / "admin-modules.js").read_text(encoding="utf-8")
 
-    assert 'src="/static/js/admin-red-module.js"' in admin
+    assert 'src="/static/js/admin-red-module.js?v=20261208prov"' in admin
     assert "red: null" in modules_js
     assert "modules.red" in red_js or "RuanaAdminModules.red" in red_js
     assert "renderAliadosJerarquia" in red_js

@@ -1,6 +1,6 @@
 /**
  * Módulo AdminPanel `red` (Campamento Base).
- * Jerarquía de aliados (CP → grupo → tarjetas), pendientes y suplentes.
+ * Jerarquía de aliados (provincia → grupo → tarjetas), pendientes y suplentes.
  * AdminPanel conserva fachadas delgadas que delegan aquí.
  */
 
@@ -51,7 +51,9 @@
   }
 
   function normalizarCpAliado(host, a) {
-    return (a && (a.codigo_postal || a.zona) || '').toString().trim() || '(sin CP)';
+    const cp = (a && (a.codigo_postal || a.zona) || '').toString().trim();
+    const provincias = ["Álava","Albacete","Alicante","Almería","Ávila","Badajoz","Baleares","Barcelona","Burgos","Cáceres","Cádiz","Castellón","Ciudad Real","Córdoba","A Coruña","Cuenca","Girona","Granada","Guadalajara","Guipúzcoa","Huelva","Huesca","Jaén","León","Lleida","La Rioja","Lugo","Madrid","Málaga","Murcia","Navarra","Ourense","Asturias","Palencia","Las Palmas","Pontevedra","Salamanca","Santa Cruz de Tenerife","Cantabria","Segovia","Sevilla","Soria","Tarragona","Teruel","Toledo","Valencia","Valladolid","Vizcaya","Zamora","Zaragoza","Ceuta","Melilla"];
+    return /^\d{5}$/.test(cp) ? (provincias[Number(cp.slice(0, 2)) - 1] || 'Sin provincia') : 'Sin provincia';
   }
 
   function renderAliadosJerarquia(host) {
@@ -74,14 +76,14 @@
     if (nivelTarjetas) nivelTarjetas.style.display = host.aliadosNivel === 'tarjetas' ? 'block' : 'none';
     if (breadcrumb) {
         if (host.aliadosNivel === 'grupos' && host.aliadosCPSeleccionado) {
-            breadcrumb.textContent = 'CP ' + host.aliadosCPSeleccionado + ' — Elige un grupo';
+            breadcrumb.textContent = host.aliadosCPSeleccionado + ' — Elige un grupo';
         } else if (host.aliadosNivel === 'oficios' && host.aliadosCPSeleccionado && host.aliadosGrupoSeleccionado != null) {
             const grupoLabel = host.aliadosGrupoNombreSeleccionado || host.aliadosGrupoSeleccionado;
-            breadcrumb.textContent = 'CP ' + host.aliadosCPSeleccionado + ' → ' + grupoLabel + ' — Elige un oficio';
+            breadcrumb.textContent = host.aliadosCPSeleccionado + ' → ' + grupoLabel + ' — Elige un oficio';
         } else if (host.aliadosNivel === 'tarjetas' && host.aliadosCPSeleccionado && host.aliadosGrupoSeleccionado != null) {
             const grupoLabel = host.aliadosGrupoNombreSeleccionado || host.aliadosGrupoSeleccionado;
             const oficioLabel = host.aliadosOficioSeleccionado || 'Todos';
-            breadcrumb.textContent = 'CP ' + host.aliadosCPSeleccionado + ' → ' + grupoLabel + ' → ' + oficioLabel;
+            breadcrumb.textContent = host.aliadosCPSeleccionado + ' → ' + grupoLabel + ' → ' + oficioLabel;
         } else {
             breadcrumb.textContent = '';
         }
@@ -111,7 +113,7 @@
     });
     const cps = Array.from(byCp.entries()).sort((x, y) => String(x[0]).localeCompare(String(y[0])));
     if (cps.length === 0) {
-        list.innerHTML = '<p style="color:#94a3b8; padding:20px;">No hay aliados con código postal.</p>';
+        list.innerHTML = '<p style="color:#94a3b8; padding:20px;">No hay aliados por provincia.</p>';
         return;
     }
     cps.forEach(([cp, info]) => {
@@ -166,7 +168,7 @@
         return String(a.nombre).localeCompare(String(b.nombre), 'es', { sensitivity: 'base' });
     });
     if (grupos.length === 0) {
-        list.innerHTML = '<p style="color:#94a3b8; padding:20px;">Ningún grupo con aliados en este CP.</p>';
+        list.innerHTML = '<p style="color:#94a3b8; padding:20px;">Ningún grupo con aliados en esta provincia.</p>';
         return;
     }
     grupos.forEach((g) => {

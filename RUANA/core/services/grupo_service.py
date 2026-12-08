@@ -6,6 +6,11 @@ SQL de grupos vía GrupoRepo.
 from __future__ import annotations
 
 import string
+import os
+
+
+def _modo_provincial() -> bool:
+    return os.environ.get('RUANA_MODO_PROVINCIAL', '0').strip().lower() in ('1', 'true', 'yes')
 
 from core.db_constants import (
     CP_NUEVO_GRUPO_MIN_ALIADOS,
@@ -54,6 +59,11 @@ def _insertar_grupo_nombre_unico(
     ciudad: str = "",
     provincia: str = "",
 ) -> int:
+    if _modo_provincial():
+        gid = _grupo_provincial(db, cursor, codigo_postal)
+        if gid is None:
+            raise ValueError("Código postal sin provincia")
+        return gid
     """
     Inserta un grupo con nombre autogenerado. Nunca reutiliza un nombre ya existente
     (activo, disuelto o en competencia). Reintenta ante colisión o UNIQUE en BD.
@@ -69,6 +79,7 @@ def _insertar_grupo_nombre_unico(
             continue
     raise RuntimeError("No se pudo insertar grupo con nombre único tras varios intentos")
 
+
 def obtener_grupos_activos_por_cp(db, codigo_postal: str) -> List[Dict[str, Any]]:
     """Lista grupos activos en el código postal (datos desde BD, sin listas abstractas)."""
     with db._lock:
@@ -83,18 +94,37 @@ def obtener_grupos_activos_por_cp(db, codigo_postal: str) -> List[Dict[str, Any]
             conn.close()
 
 def _grupo_tiene_oficio(db, cursor, grupo_id: int, oficio: str) -> bool:
+    if _modo_provincial():
+        """True si ya existe un aliado activo en el grupo con ese oficio. Compatible con plaza (oficio, especializacion)."""
+        if not oficio or not grupo_id:
+            return False
+        cursor.execute('SELECT nombre FROM grupos WHERE id = ?', (grupo_id,))
+        row = cursor.fetchone()
+        if row and (row[0] or '').startswith('RUANA '):
+            return False
+        return _repo.tiene_oficio(cursor, grupo_id, oficio.strip())
     """True si ya existe un aliado activo en el grupo con ese oficio. Compatible con plaza (oficio, especializacion)."""
     if not oficio or not grupo_id:
         return False
     return _repo.tiene_oficio(cursor, grupo_id, oficio.strip())
 
+
 def plaza_ocupada_por_otro(db, cursor, grupo_id: int, oficio: str, codigo_excluir: str) -> bool:
+    if _modo_provincial():
+        if not oficio or not grupo_id:
+            return False
+        cursor.execute("SELECT nombre FROM grupos WHERE id = ?", (grupo_id,))
+        row = cursor.fetchone()
+        if row and (row[0] or "").startswith("RUANA "):
+            return False
+        return _repo.tiene_oficio_de_otro(cursor, grupo_id, oficio.strip(), (codigo_excluir or "").strip())
     """True si otro aliado activo (no codigo_excluir) ya ocupa la plaza del oficio."""
     if not oficio or not grupo_id:
         return False
     return _repo.tiene_oficio_de_otro(
         cursor, grupo_id, oficio.strip(), (codigo_excluir or "").strip()
     )
+
 
 def _grupo_tiene_plaza(db, cursor, grupo_id: int, oficio_principal: str, especializacion: Optional[str] = None) -> bool:
     """True si la plaza (oficio_principal) ya está ocupada en el grupo. Plaza por oficio principal únicamente."""
@@ -117,6 +147,20 @@ def plaza_ocupada_en_grupo(db, grupo_id: int, oficio_principal: str, especializa
             conn.close()
 
 def buscar_grupo_sin_oficio(db, codigo_postal: str, oficio: str, especializacion: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if _modo_provincial():
+        cp = (codigo_postal or "").strip()
+        if len(cp) != 5 or not cp.isdigit():
+            return None
+        with db._lock:
+            conn = db._connect()
+            try:
+                conn.row_factory = sqlite3.Row
+                cursor = conn.cursor()
+                cursor.execute("SELECT * FROM grupos WHERE SUBSTR(codigo_postal,1,2)=? AND estado='activo' AND nombre LIKE 'RUANA %' ORDER BY id LIMIT 1", (cp[:2],))
+                row = cursor.fetchone()
+                return dict(row) if row else None
+            finally:
+                conn.close()
     """Devuelve un grupo activo en ese CP donde el oficio esté libre. especializacion ignorado."""
     if not codigo_postal or not oficio:
         return None
@@ -134,6 +178,7 @@ def buscar_grupo_sin_oficio(db, codigo_postal: str, oficio: str, especializacion
             return None
         finally:
             conn.close()
+
 
 def buscar_grupo_formacion_en_cp(db, codigo_postal: str, oficio: str) -> Optional[Dict[str, Any]]:
     """
@@ -159,6 +204,8 @@ def buscar_grupo_formacion_en_cp(db, codigo_postal: str, oficio: str) -> Optiona
             conn.close()
 
 def contar_grupos_activos_por_cp(db, codigo_postal: str) -> int:
+    if _modo_provincial():
+        return int(buscar_grupo_sin_oficio(db, codigo_postal, "") is not None)
     """Cuenta grupos activos en el código postal (límite máximo MAX_GRUPOS_POR_CP)."""
     with db._lock:
         try:
@@ -169,6 +216,7 @@ def contar_grupos_activos_por_cp(db, codigo_postal: str) -> int:
             return 0
         finally:
             conn.close()
+
 
 def crear_grupo_en_cp(db, codigo_postal: str, ciudad: str = "", provincia: str = "") -> Dict[str, Any]:
     """Crea siempre un nuevo grupo en el CP (nombre automático). No comprueba límite; llamador debe asegurar < MAX_GRUPOS_POR_CP."""
@@ -247,6 +295,9 @@ def procesar_viabilidad_grupo(db, grupo_id: int) -> Dict[str, Any]:
             grupo = db.obtener_grupo_por_id(grupo_id)
             if not grupo:
                 return {'status': 'error', 'message': 'Grupo no encontrado'}
+
+            if _modo_provincial() and (grupo.get('nombre') or '').startswith('RUANA '):
+                return {'status': 'ok', 'message': 'Grupo provincial permanente'}
 
             if grupo.get('estado') == 'disuelto':
                 return {'status': 'ok', 'message': 'Grupo ya disuelto'}
@@ -485,6 +536,8 @@ def sugerir_cp_adyacente(db, codigo_postal: str) -> Optional[str]:
 
 
 def obtener_o_crear_grupo(db, codigo_postal: str, ciudad: str = "", provincia: str = "") -> Dict[str, Any]:
+    if _modo_provincial():
+        return crear_grupo_en_cp(db, codigo_postal, ciudad, provincia)
     """
     Obtiene el primer grupo activo del CP o crea uno si no hay ninguno.
     Nombre generado: RUANA-<ID_UNICO>-<SUFIJO>. Estado por defecto: activo.
@@ -697,8 +750,9 @@ def listar_grupos_admin(db) -> List[Dict[str, Any]]:
                        (SELECT COUNT(*) FROM aliados a WHERE a.grupo_id = g.id AND a.estado = 'activo') AS aliados_activos,
                        (SELECT COUNT(*) FROM aliados a WHERE a.grupo_id = g.id) AS aliados_total
                 FROM grupos g
+                WHERE (? = 0 OR g.estado != 'disuelto')
                 ORDER BY g.codigo_postal, g.id
-            """)
+            """, (int(_modo_provincial()),))
             return [dict(row) for row in cursor.fetchall()]
         except Exception as e:
             print(f"Error listando grupos admin: {e}")
@@ -814,6 +868,9 @@ def resolver_asignacion_registro(
     oficio: str,
     grupo_id_invitacion: Optional[int] = None,
 ) -> Tuple[Optional[int], str, Optional[str]]:
+    if _modo_provincial():
+        """Asignación provincial; las invitaciones no alteran la provincia."""
+        return _grupo_provincial(db, cursor, codigo_postal), "activo", None
     """Asignación territorial directa por CP. Nunca crea ni usa Grupo Madre."""
     estado_final = "activo"
     mensaje = None
@@ -842,9 +899,36 @@ def resolver_asignacion_registro(
     return grupo_preferido_id, estado_final, mensaje
 
 
+def _grupo_provincial(db, cursor, codigo_postal: str) -> Optional[int]:
+    cp = (codigo_postal or "").strip()
+    if len(cp) != 5 or not cp.isdigit() or not 1 <= int(cp[:2]) <= 52:
+        return None
+    provincia = ["Álava","Albacete","Alicante","Almería","Ávila","Badajoz","Baleares","Barcelona","Burgos","Cáceres","Cádiz","Castellón","Ciudad Real","Córdoba","A Coruña","Cuenca","Girona","Granada","Guadalajara","Guipúzcoa","Huelva","Huesca","Jaén","León","Lleida","La Rioja","Lugo","Madrid","Málaga","Murcia","Navarra","Ourense","Asturias","Palencia","Las Palmas","Pontevedra","Salamanca","Santa Cruz de Tenerife","Cantabria","Segovia","Sevilla","Soria","Tarragona","Teruel","Toledo","Valencia","Valladolid","Vizcaya","Zamora","Zaragoza","Ceuta","Melilla"][int(cp[:2])-1]
+    nombre = "RUANA " + provincia
+    # Nombre único en ambos motores; PostgreSQL serializa altas concurrentes.
+    cursor.execute(
+        "INSERT INTO grupos (nombre, codigo_postal, ciudad, provincia, estado, tipo, fecha_creacion) "
+        "VALUES (?, ?, ?, ?, 'activo', 'territorial', CURRENT_TIMESTAMP) "
+        "ON CONFLICT (nombre) DO NOTHING",
+        (nombre, cp, provincia, provincia),
+    )
+    cursor.execute("SELECT id FROM grupos WHERE nombre = ? AND estado = 'activo'", (nombre,))
+    row = cursor.fetchone()
+    if not row:
+        raise RuntimeError("Grupo provincial no disponible")
+    return int(row[0])
+
+
+
 def asignar_territorial_post_insert(
     db, cursor, aliado_id: int, codigo_postal: str, oficio: str, ciudad: str = "", provincia: str = ""
 ) -> None:
+    if _modo_provincial():
+        from core.repositories.aliado_repo import AliadoRepo
+        gid = _grupo_provincial(db, cursor, codigo_postal)
+        if gid is not None:
+            AliadoRepo().update_grupo_id(cursor, gid, aliado_id)
+        return
     """Tras INSERT: grupo territorial existente con plaza, o bootstrap del primero."""
     from core.repositories.aliado_repo import AliadoRepo
 
@@ -865,6 +949,9 @@ def asignar_territorial_post_insert(
 def evaluar_nuevo_grupo_por_acumulacion(
     db, cursor, codigo_postal: str, ciudad: str = "", provincia: str = ""
 ) -> Optional[Dict[str, Any]]:
+    if _modo_provincial():
+        """No abrir grupos extra por acumulación de altas."""
+        return None
     cp = (codigo_postal or "").strip()
     if not cp:
         return None
