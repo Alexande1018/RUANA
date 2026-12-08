@@ -799,14 +799,10 @@ def resolver_asignacion_registro(
     return _grupo_provincial(db, cursor, codigo_postal), "activo", None
 
 def _grupo_provincial(db, cursor, codigo_postal: str) -> Optional[int]:
-    from core.services.territorio_service import resolver_ciudad_por_cp
     cp = (codigo_postal or "").strip()
     if len(cp) != 5 or not cp.isdigit() or not 1 <= int(cp[:2]) <= 52:
         return None
-    ubic = resolver_ciudad_por_cp(cp) or {}
-    provincia = ubic.get("provincia") or ""
-    if not provincia:
-        return None
+    provincia = ["Álava","Albacete","Alicante","Almería","Ávila","Badajoz","Baleares","Barcelona","Burgos","Cáceres","Cádiz","Castellón","Ciudad Real","Córdoba","A Coruña","Cuenca","Girona","Granada","Guadalajara","Guipúzcoa","Huelva","Huesca","Jaén","León","Lleida","La Rioja","Lugo","Madrid","Málaga","Murcia","Navarra","Ourense","Asturias","Palencia","Las Palmas","Pontevedra","Salamanca","Santa Cruz de Tenerife","Cantabria","Segovia","Sevilla","Soria","Tarragona","Teruel","Toledo","Valencia","Valladolid","Vizcaya","Zamora","Zaragoza","Ceuta","Melilla"][int(cp[:2])-1]
     nombre = "RUANA " + provincia
     # Nombre único en ambos motores; PostgreSQL serializa altas concurrentes.
     cursor.execute(
