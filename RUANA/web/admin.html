@@ -38,7 +38,7 @@
     <script src="/static/js/admin-modules.js" defer></script>
     <script src="/static/js/admin-resumen-module.js?v=20260913b" defer></script>
     <script src="/static/js/admin-operaciones-module.js?v=20261120a" defer></script>
-    <script src="/static/js/admin-red-module.js" defer></script>
+    <script src="/static/js/admin-red-module.js?v=20261208prov" defer></script>
     <script src="/static/js/admin-sistema-module.js" defer></script>
     <script src="/static/js/admin-stripe-module.js" defer></script>
     <script src="/static/js/admin-charts.js" defer></script>
@@ -1319,11 +1319,11 @@
         <!-- CAPA 4: Control de Aliados (navegación jerárquica: CP → Grupo → Oficio → Tarjetas + árbol genealógico) -->
         <div class="control-aliados" id="control-aliados-wrap">
             <h2 class="seccion-titulo">Control de Aliados</h2>
-            <p class="admin-subtitle" style="margin-bottom: 12px; color: #999;">Explora por código postal, grupo y oficio, o consulta el árbol genealógico de invitaciones.</p>
+            <p class="admin-subtitle" style="margin-bottom: 12px; color: #999;">Explora por provincia, grupo y oficio, o consulta el árbol genealógico de invitaciones.</p>
             <div id="red-view-jerarquia" class="red-view is-active">
                 <div class="aliados-jerarquia-nav" id="aliados-jerarquia-nav" style="display: none;">
-                    <button type="button" class="btn-volver-nivel" id="aliados-btn-volver-cps">← Volver a códigos postales</button>
-                    <button type="button" class="btn-volver-nivel" id="aliados-btn-volver-grupos" style="display: none;">← Volver a grupos del CP</button>
+                    <button type="button" class="btn-volver-nivel" id="aliados-btn-volver-cps">← Volver a provincias</button>
+                    <button type="button" class="btn-volver-nivel" id="aliados-btn-volver-grupos" style="display: none;">← Volver a grupos de la provincia</button>
                     <button type="button" class="btn-volver-nivel" id="aliados-btn-volver-oficios" style="display: none;">← Volver a oficios</button>
                 </div>
                 <p class="aliados-jerarquia-breadcrumb" id="aliados-breadcrumb"></p>
