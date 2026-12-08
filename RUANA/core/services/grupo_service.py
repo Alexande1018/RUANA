@@ -47,27 +47,12 @@ def _generar_nombre_grupo(db, cursor) -> str:
     raise RuntimeError("No se pudo generar nombre único para el grupo tras varios intentos")
 
 
-def _insertar_grupo_nombre_unico(
-    db,
-    cursor,
-    codigo_postal: str,
-    ciudad: str = "",
-    provincia: str = "",
-) -> int:
-    """
-    Inserta un grupo con nombre autogenerado. Nunca reutiliza un nombre ya existente
-    (activo, disuelto o en competencia). Reintenta ante colisión o UNIQUE en BD.
-    """
-    intentos_max = 50
-    for _ in range(intentos_max):
-        nombre = db._generar_nombre_grupo(cursor)
-        try:
-            return int(
-                _repo.insertar_grupo(cursor, nombre, codigo_postal, ciudad, provincia)
-            )
-        except (ValueError, sqlite3.IntegrityError):
-            continue
-    raise RuntimeError("No se pudo insertar grupo con nombre único tras varios intentos")
+def _insertar_grupo_nombre_unico(db, cursor, codigo_postal: str, ciudad: str = "", provincia: str = "") -> int:
+    gid = _grupo_provincial(db, cursor, codigo_postal)
+    if gid is None:
+        raise ValueError("Código postal sin provincia")
+    return gid
+
 
 def obtener_grupos_activos_por_cp(db, codigo_postal: str) -> List[Dict[str, Any]]:
     """Lista grupos activos en el código postal (datos desde BD, sin listas abstractas)."""
@@ -93,12 +78,14 @@ def _grupo_tiene_oficio(db, cursor, grupo_id: int, oficio: str) -> bool:
     return _repo.tiene_oficio(cursor, grupo_id, oficio.strip())
 
 def plaza_ocupada_por_otro(db, cursor, grupo_id: int, oficio: str, codigo_excluir: str) -> bool:
-    """True si otro aliado activo (no codigo_excluir) ya ocupa la plaza del oficio."""
     if not oficio or not grupo_id:
         return False
-    return _repo.tiene_oficio_de_otro(
-        cursor, grupo_id, oficio.strip(), (codigo_excluir or "").strip()
-    )
+    cursor.execute("SELECT nombre FROM grupos WHERE id = ?", (grupo_id,))
+    row = cursor.fetchone()
+    if row and (row[0] or "").startswith("RUANA "):
+        return False
+    return _repo.tiene_oficio_de_otro(cursor, grupo_id, oficio.strip(), (codigo_excluir or "").strip())
+
 
 def _grupo_tiene_plaza(db, cursor, grupo_id: int, oficio_principal: str, especializacion: Optional[str] = None) -> bool:
     """True si la plaza (oficio_principal) ya está ocupada en el grupo. Plaza por oficio principal únicamente."""
@@ -121,23 +108,20 @@ def plaza_ocupada_en_grupo(db, grupo_id: int, oficio_principal: str, especializa
             conn.close()
 
 def buscar_grupo_sin_oficio(db, codigo_postal: str, oficio: str, especializacion: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Devuelve un grupo activo en ese CP donde el oficio esté libre. especializacion ignorado."""
-    if not codigo_postal or not oficio:
+    cp = (codigo_postal or "").strip()
+    if len(cp) != 5 or not cp.isdigit():
         return None
     with db._lock:
+        conn = db._connect()
         try:
-            conn = db._connect()
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            for row in _repo.listar_activos_por_cp(cursor, codigo_postal):
-                g = dict(row)
-                if not db._grupo_tiene_oficio(cursor, g['id'], oficio):
-                    return g
-            return None
-        except Exception:
-            return None
+            cursor.execute("SELECT * FROM grupos WHERE SUBSTR(codigo_postal,1,2)=? AND estado='activo' AND nombre LIKE 'RUANA %' ORDER BY id LIMIT 1", (cp[:2],))
+            row = cursor.fetchone()
+            return dict(row) if row else None
         finally:
             conn.close()
+
 
 def buscar_grupo_formacion_en_cp(db, codigo_postal: str, oficio: str) -> Optional[Dict[str, Any]]:
     """
@@ -163,16 +147,8 @@ def buscar_grupo_formacion_en_cp(db, codigo_postal: str, oficio: str) -> Optiona
             conn.close()
 
 def contar_grupos_activos_por_cp(db, codigo_postal: str) -> int:
-    """Cuenta grupos activos en el código postal (límite máximo MAX_GRUPOS_POR_CP)."""
-    with db._lock:
-        try:
-            conn = db._connect()
-            cursor = conn.cursor()
-            return _repo.contar_activos_por_cp(cursor, codigo_postal)
-        except Exception:
-            return 0
-        finally:
-            conn.close()
+    return int(buscar_grupo_sin_oficio(db, codigo_postal, "") is not None)
+
 
 def crear_grupo_en_cp(db, codigo_postal: str, ciudad: str = "", provincia: str = "") -> Dict[str, Any]:
     """Crea siempre un nuevo grupo en el CP (nombre automático). No comprueba límite; llamador debe asegurar < MAX_GRUPOS_POR_CP."""
@@ -502,7 +478,7 @@ def obtener_o_crear_grupo(db, codigo_postal: str, ciudad: str = "", provincia: s
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             cursor.execute(
-                "SELECT id, nombre, codigo_postal, ciudad, provincia, estado, fecha_creacion FROM grupos WHERE codigo_postal = ? AND estado = 'activo' ORDER BY id LIMIT 1",
+                "SELECT id, nombre, codigo_postal, ciudad, provincia, estado, fecha_creacion FROM grupos WHERE SUBSTR(codigo_postal,1,2) = SUBSTR(?,1,2) AND estado = 'activo' AND nombre LIKE 'RUANA %' ORDER BY id LIMIT 1",
                 (codigo_postal,),
             )
             row = cursor.fetchone()
@@ -704,7 +680,8 @@ def listar_grupos_admin(db) -> List[Dict[str, Any]]:
                        (SELECT COUNT(*) FROM aliados a WHERE a.grupo_id = g.id AND a.estado = 'activo') AS aliados_activos,
                        (SELECT COUNT(*) FROM aliados a WHERE a.grupo_id = g.id) AS aliados_total
                 FROM grupos g
-                ORDER BY g.codigo_postal, g.id
+                WHERE g.estado != 'disuelto'
+                ORDER BY g.provincia, g.id
             """)
             return [dict(row) for row in cursor.fetchall()]
         except Exception as e:
