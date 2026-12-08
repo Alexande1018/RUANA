@@ -15,13 +15,14 @@ def test_directorio_vacio_reutiliza_el_mensaje_de_fundador():
         "de confianza de otros oficios: cuantos más seamos, más encargos nos podremos pasar."
     )
     assert mensaje in inicio
-    assert mensaje in directorio
+    mensaje_provincial = mensaje.replace('tu grupo', 'tu provincia')
+    assert mensaje_provincial in directorio
     assert "Eres el primero de tu zona" in directorio
     assert "Ampliar mi red" in directorio
     assert "setAttribute('data-action', 'invitar-aliado')" in directorio
     assert "generarCodigoInvitacionPerfil" in directorio
     assert "No hay profesionales disponibles en este momento" not in directorio
-    assert "Ningún profesional de tu grupo coincide con la búsqueda." in directorio
+    assert "Ningún profesional de tu provincia coincide con la búsqueda." in directorio
 
     script = r"""
 const fs = require('fs');
@@ -48,10 +49,10 @@ process.stdout.write(JSON.stringify({
     data = json.loads(proc.stdout)
     assert data["vacio"]["invitar"] is True
     assert data["vacio"]["titulo"] == "Eres el primero de tu zona"
-    assert data["vacio"]["mensaje"] == mensaje
+    assert data["vacio"]["mensaje"] == mensaje_provincial
     assert data["espacios"]["invitar"] is True
     assert data["busqueda"]["invitar"] is False
-    assert data["busqueda"]["mensaje"] == "Ningún profesional de tu grupo coincide con la búsqueda."
+    assert data["busqueda"]["mensaje"] == "Ningún profesional de tu provincia coincide con la búsqueda."
     assert data["busqueda"]["titulo"] == ""
 
 
