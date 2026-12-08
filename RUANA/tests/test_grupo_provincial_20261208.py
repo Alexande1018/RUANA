@@ -1,5 +1,5 @@
 from core.services import grupo_service
-from test_directorio_cp_filter import sqlite_db, _crear_activo
+from RUANA.tests.test_directorio_cp_filter import sqlite_db, _crear_activo
 
 def test_provincia_unica_y_oficios_repetidos(sqlite_db):
     g1 = sqlite_db.crear_grupo_en_cp("28001")
