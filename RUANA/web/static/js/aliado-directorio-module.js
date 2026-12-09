@@ -142,25 +142,36 @@
    * Renderizar lista de profesionales del grupo (panel Directorio).
    * @param {object} host PrivatePanel
    */
+  function profesionalesContactables(host) {
+    var profesionalesArray = Array.isArray(host && host.profesionales) ? host.profesionales : [];
+    var miCp = ((host && host.aliado && host.aliado.codigo_postal) || '').trim();
+    if (miCp) {
+      profesionalesArray = profesionalesArray.filter(function (p) {
+        return ((p && (p.codigo_postal || p.zona)) || '').trim() === miCp;
+      });
+    }
+    return profesionalesArray.some(function (p) { return p && p.rol != null; })
+      ? profesionalesArray.filter(function (p) { return p && p.rol === 'Titular'; })
+      : profesionalesArray;
+  }
+
+  function resolverFichaRecomendada(host, id) {
+    if (!host || !host.aliado || !Number.isSafeInteger(id) || id < 1) return null;
+    var miCodigo = String(host.codigoAliado || host.aliado.codigo || '').trim();
+    if (!miCodigo) return null;
+    return profesionalesContactables(host).find(function (p) {
+      return p && Number(p.id) === id && !!p.nombre && !!p.codigo
+        && String(p.codigo).trim() !== miCodigo;
+    }) || null;
+  }
+
   function renderProfesionales(host) {
     var listaProfesionales = document.getElementById('profesionales-list');
     if (!listaProfesionales) return;
 
     listaProfesionales.innerHTML = '';
 
-    var profesionalesArray = Array.isArray(host.profesionales) ? host.profesionales : [];
-    var miCp = ((host.aliado && host.aliado.codigo_postal) || '').trim();
-    if (miCp) {
-      profesionalesArray = profesionalesArray.filter(function (p) {
-        var cp = ((p && (p.codigo_postal || p.zona)) || '').trim();
-        return cp === miCp;
-      });
-    }
-    var profesionalesDisponibles = profesionalesArray.some(function (p) {
-      return p && (p.rol !== undefined && p.rol !== null);
-    })
-      ? profesionalesArray.filter(function (p) { return p.rol === 'Titular'; })
-      : profesionalesArray;
+    var profesionalesDisponibles = profesionalesContactables(host);
 
     var query = ((document.getElementById('directorio-search') || {}).value || '').trim().toLowerCase();
     var filtrados = query
@@ -229,7 +240,7 @@
     document.querySelectorAll('.btn-contactar').forEach(function (btn) {
       btn.addEventListener('click', function (e) {
         var proId = e.target.dataset.id;
-        var profesional = profesionalesArray.find(function (p) { return p.id == proId; });
+        var profesional = profesionalesDisponibles.find(function (p) { return p.id == proId; });
         if (profesional && profesional.nombre) host.mostrarAvisoPrevioContacto(profesional);
         else alert('No se pudo iniciar el contacto');
       });
@@ -238,7 +249,7 @@
       btn.addEventListener('click', function (e) {
         var contactoId = e.target.dataset.contactoId;
         var proId = e.target.dataset.id;
-        var profesional = profesionalesArray.find(function (p) { return p.id == proId; });
+        var profesional = profesionalesDisponibles.find(function (p) { return p.id == proId; });
         if (contactoId && profesional) host.abrirChatContacto(parseInt(contactoId, 10), profesional);
       });
     });
@@ -309,6 +320,7 @@
   }
 
   modules.directorio = {
+    resolverFichaRecomendada: resolverFichaRecomendada,
     render: render,
     refresh: refresh,
     renderProfesionales: renderProfesionales,

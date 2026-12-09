@@ -981,6 +981,10 @@ def _migrar_centro_comunicacion_ruana(db, conn, cursor) -> None:
     _repo.execute(cursor, "CREATE INDEX IF NOT EXISTS idx_soporte_msg_conv ON ruana_soporte_mensajes(conversacion_id)")
     _repo.execute(cursor, "CREATE INDEX IF NOT EXISTS idx_soporte_msg_fecha ON ruana_soporte_mensajes(creado_en DESC)")
     _migrar_apelacion_expulsion(db, conn, cursor)
+    if db.backend == "postgres":
+        _repo.execute(cursor, "ALTER TABLE ruana_soporte_mensajes ADD COLUMN IF NOT EXISTS recomendacion_ficha_id BIGINT")
+    elif "recomendacion_ficha_id" not in _repo.columnas_tabla(cursor, "ruana_soporte_mensajes"):
+        _repo.execute(cursor, "ALTER TABLE ruana_soporte_mensajes ADD COLUMN recomendacion_ficha_id BIGINT")
 
 def _migrar_apelacion_expulsion(db, conn, cursor) -> None:
     """Art. 22 RGPD: tipo, plazo y snapshot de apelación de expulsión automática."""
