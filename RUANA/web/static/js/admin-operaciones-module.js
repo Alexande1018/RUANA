@@ -689,6 +689,11 @@ function cuerpoDifusionCentro() {
       } else if (tipo === 'cp') {
           body.prefijo_cp = valor;
       }
+      const ficha = (document.getElementById('cc-admin-difundir-recomendacion')?.value || '').trim();
+      if (ficha) {
+          if (tipo !== 'codigos' || !/^[A-Za-z0-9._-]{1,32}$/.test(ficha) || !body.codigos.length) return null;
+          body.recomendacion_codigo = ficha;
+      }
       return body;
 }
 
@@ -714,10 +719,13 @@ function pintarResultadoDifusion(data, dryRun) {
       }
 }
 
-async function previsualizarDifusionCentro(host) {
+async function previsualizarDifusionCentro(host, payload = cuerpoDifusionCentro()) {
       const authHeaders = AdminAuthenticator.getAdminAuthHeaders();
-      const body = cuerpoDifusionCentro();
-      body.dry_run = true;
+      if (!payload) {
+          pintarResultadoDifusion({ status: 'error', message: 'Elige una ficha válida y códigos concretos.' }, true);
+          return null;
+      }
+      const body = { ...payload, dry_run: true };
       const out = document.getElementById('cc-admin-difundir-resultado');
       if (out) { out.hidden = false; out.style.color = '#94a3b8'; out.textContent = 'Calculando destinatarios…'; }
       try {
@@ -737,18 +745,27 @@ async function previsualizarDifusionCentro(host) {
 }
 
 async function enviarDifusionCentro(host) {
-      const preview = await previsualizarDifusionCentro(host);
+      const payload = cuerpoDifusionCentro();
+      if (!payload) {
+          pintarResultadoDifusion({ status: 'error', message: 'Elige una ficha válida y códigos concretos.' }, true);
+          return;
+      }
+      const preview = await previsualizarDifusionCentro(host, payload);
       if (!preview) return;
       const n = Number(preview.destinatarios || 0);
       if (!n) {
           host.showToast('No hay destinatarios activos para ese filtro.', 'error');
           return;
       }
-      const ok = window.confirm('¿Enviar este aviso a ' + n + ' aliado' + (n === 1 ? '' : 's') + '? Se verá como no leído en su centro de comunicación. No se puede deshacer.');
+      if (JSON.stringify(cuerpoDifusionCentro()) !== JSON.stringify(payload)) {
+          host.showToast('Cambió el aviso. Vuelve a previsualizarlo antes de enviarlo.', 'error');
+          return;
+      }
+      const recomendado = payload.recomendacion_codigo ? ' Incluirá el botón Contactar para el aliado ' + payload.recomendacion_codigo + '.' : '';
+      const ok = window.confirm('¿Enviar este aviso a ' + n + ' aliado' + (n === 1 ? '' : 's') + '? Se verá como no leído en su centro de comunicación.' + recomendado + ' No se puede deshacer.');
       if (!ok) return;
       const authHeaders = AdminAuthenticator.getAdminAuthHeaders();
-      const body = cuerpoDifusionCentro();
-      body.dry_run = false;
+      const body = { ...payload, dry_run: false };
       try {
           const r = await fetch('/api/admin/centro-comunicacion/difundir', {
               method: 'POST', credentials: 'same-origin',
