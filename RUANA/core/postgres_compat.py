@@ -14,11 +14,14 @@ import re
 import sqlite3
 import threading
 from collections.abc import Mapping
+from contextlib import contextmanager
 from typing import Any, Iterable, Optional
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
+
+logger = logging.getLogger(__name__)
 
 _pools: dict[str, ConnectionPool] = {}
 _pools_lock = threading.Lock()
@@ -223,6 +226,73 @@ def _translate_sql(sql: str) -> str:
     )
     translated = _replace_placeholders(translated)
     return translated
+
+
+
+class SavepointNoDisponible(Exception):
+    """No se pudo abrir el SAVEPOINT (transacción abortada, sin transacción, etc.)."""
+
+
+@contextmanager
+def savepoint_aislado(cursor, prefijo: str = "ruana_sp"):
+    """SAVEPOINT explícito del caller, seguro con el adaptador Postgres.
+
+    Por qué existe: PostgresCompatCursor.execute envuelve CADA sentencia en su
+    propio SAVEPOINT (ruana_stmt_N) y lo libera al terminar. En Postgres,
+    RELEASE SAVEPOINT x también destruye los savepoints creados después de x.
+    Por tanto cursor.execute("SAVEPOINT mio") creaba "mio" dentro de
+    ruana_stmt_N y el RELEASE automático de este lo borraba al instante; el
+    RELEASE SAVEPOINT mio posterior fallaba con
+    InvalidSavepointSpecification: savepoint "mio" does not exist.
+
+    Aquí SAVEPOINT / RELEASE / ROLLBACK TO se ejecutan directamente sobre la
+    conexión psycopg (sin envoltorio), con un nombre único por uso (reentrante).
+    Las sentencias del cuerpo siguen usando su savepoint por sentencia, anidado
+    dentro del nuestro, así que quedan balanceadas.
+
+    - Si el cuerpo lanza: ROLLBACK TO + RELEASE (mejor esfuerzo) y se relanza.
+    - Si el cuerpo acaba bien: RELEASE; si el RELEASE falla NO se pierde el
+      resultado (se registra un aviso y se sigue).
+    - Si no se puede abrir el savepoint: SavepointNoDisponible.
+    Con un cursor que no es el compat (tests/fakes) se usa cursor.execute.
+    """
+    conn = getattr(cursor, "conn", None)
+    raw = getattr(conn, "_conn", None)
+    if raw is not None and hasattr(cursor, "_raw_exec"):
+        run = cursor._raw_exec
+        n = getattr(conn, "_ruana_sp_seq", 0) + 1
+        conn._ruana_sp_seq = n
+    else:
+        raw = None
+        run = cursor.execute
+        n = id(cursor) % 100000
+    nombre = f"{prefijo}_{n}"
+    try:
+        run(f"SAVEPOINT {nombre}")
+    except Exception as exc:
+        raise SavepointNoDisponible(f"SAVEPOINT {nombre}: {exc}") from exc
+    try:
+        yield nombre
+    except BaseException:
+        try:
+            run(f"ROLLBACK TO SAVEPOINT {nombre}")
+            run(f"RELEASE SAVEPOINT {nombre}")
+        except Exception:
+            logger.warning("No se pudo deshacer el savepoint %s", nombre, exc_info=True)
+        raise
+    else:
+        try:
+            estado = getattr(getattr(raw, "info", None), "transaction_status", None)
+            # 2 = INTRANS (transacción viva). Si no lo está, el savepoint ya no existe.
+            if estado is not None and int(estado) != 2:
+                logger.warning(
+                    "Savepoint %s no liberado: la transacción ya no está activa (estado=%s)",
+                    nombre, estado,
+                )
+            else:
+                run(f"RELEASE SAVEPOINT {nombre}")
+        except Exception:
+            logger.warning("No se pudo liberar el savepoint %s", nombre, exc_info=True)
 
 
 class PostgresCompatCursor:
