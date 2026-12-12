@@ -770,7 +770,13 @@
                 }
                 this.authCard.classList.add('is-success-pulse');
                 await new Promise((resolve) => setTimeout(resolve, 450));
-                window.location.href = '/aliado';
+                // Estos enlaces solo eligen la sección tras autenticar al aliado.
+                const destino = window.location.hash;
+                if (destino === '#comunidad' || destino === '#conexiones') {
+                    window.location.href = '/aliado' + destino;
+                } else {
+                    window.location.href = '/aliado';
+                }
             }
 
             registerUrlWithUtms(code) {
