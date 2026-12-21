@@ -147,7 +147,8 @@
     var miCp = ((host && host.aliado && host.aliado.codigo_postal) || '').trim();
     if (miCp) {
       profesionalesArray = profesionalesArray.filter(function (p) {
-        return ((p && (p.codigo_postal || p.zona)) || '').trim() === miCp;
+        var cp = ((p && (p.codigo_postal || p.zona)) || '').trim();
+        return /^\d{5}$/.test(cp) && /^\d{5}$/.test(miCp) && cp.slice(0, 2) === miCp.slice(0, 2);
       });
     }
     return profesionalesArray.some(function (p) { return p && p.rol != null; })

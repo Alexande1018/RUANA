@@ -331,6 +331,8 @@ def _recomendacion_destino_valida(cursor, ficha_id, codigo):
              ON destino.grupo_id = origen.grupo_id
            WHERE origen.id = ? AND destino.codigo = ?
              AND origen.id != destino.id AND origen.grupo_id > 0
+             AND LENGTH(TRIM(origen.codigo_postal)) = 5 AND LENGTH(TRIM(destino.codigo_postal)) = 5
+             AND SUBSTR(TRIM(origen.codigo_postal),1,2) = SUBSTR(TRIM(destino.codigo_postal),1,2)
              AND LOWER(TRIM(COALESCE(origen.estado,''))) = 'activo'
              AND LOWER(TRIM(COALESCE(destino.estado,''))) = 'activo'""",
         (ficha_id, codigo),
@@ -348,6 +350,8 @@ def acciones_visibles(cursor, conversacion_id, codigo):
            WHERE c.id=? AND c.aliado_codigo=? AND COALESCE(c.eliminada_por_aliado,0)=0
              AND c.categoria='aviso' AND c.tipo='aviso' AND m.emisor_tipo='admin'
              AND a.id<>p.id AND a.grupo_id>0 AND a.grupo_id=p.grupo_id
+             AND LENGTH(TRIM(a.codigo_postal)) = 5 AND LENGTH(TRIM(p.codigo_postal)) = 5
+             AND SUBSTR(TRIM(a.codigo_postal),1,2) = SUBSTR(TRIM(p.codigo_postal),1,2)
              AND LOWER(TRIM(COALESCE(a.estado,'')))='activo'
              AND LOWER(TRIM(COALESCE(p.estado,'')))='activo'""",
         (conversacion_id, codigo),
