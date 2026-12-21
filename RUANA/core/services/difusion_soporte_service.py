@@ -331,7 +331,8 @@ def _cp_real(valor):
 
 def _recomendacion_destino_valida(cursor, ficha_id, codigo):
     cursor.execute(
-        """SELECT origen.codigo_postal, destino.codigo_postal FROM aliados as origen JOIN aliados as destino
+        """SELECT origen.codigo_postal AS cp_origen, destino.codigo_postal AS cp_destino
+           FROM aliados as origen JOIN aliados as destino
              ON destino.grupo_id = origen.grupo_id
            WHERE origen.id = ? AND destino.codigo = ?
              AND origen.id != destino.id AND origen.grupo_id > 0
@@ -347,7 +348,8 @@ def _recomendacion_destino_valida(cursor, ficha_id, codigo):
 
 def acciones_visibles(cursor, conversacion_id, codigo):
     cursor.execute(
-        """SELECT m.id AS mensaje_id, p.id AS ficha_id, a.codigo_postal, p.codigo_postal
+        """SELECT m.id AS mensaje_id, p.id AS ficha_id,
+                  a.codigo_postal AS cp_destino, p.codigo_postal AS cp_origen
            FROM ruana_soporte_mensajes m
            JOIN ruana_soporte_conversaciones c ON c.id=m.conversacion_id
            JOIN aliados a ON a.codigo=c.aliado_codigo
