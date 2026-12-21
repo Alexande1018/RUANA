@@ -130,16 +130,16 @@ def test_migracion_reversible_restaura_grupo_madre(sqlite_db):
     assert aliado["grupo_id"] == madre_id
 
 
-def test_directorio_limitado_al_grupo_territorial(sqlite_db):
+def test_directorio_ampliado_a_provincia(sqlite_db):
     _crear(sqlite_db, "81001", oficio="Electricidad", cp="03001")
     _crear(sqlite_db, "81002", oficio="Cerrajería", cp="03001")
     _crear(sqlite_db, "81003", oficio="Fontanería y fontanería-gas", cp="03003")
 
     dir_a = {a["codigo"] for a in sqlite_db.listar_aliados_directorio_grupo("81001")}
     assert "81002" in dir_a
-    assert "81003" not in dir_a
+    assert "81003" in dir_a
     dir_b = {a["codigo"] for a in sqlite_db.listar_aliados_directorio_grupo("81003")}
-    assert "81001" not in dir_b
+    assert "81001" in dir_b
 
 
 def test_recomendacion_por_proximidad_y_notificacion(sqlite_db):

@@ -516,25 +516,25 @@ def candidatos_red(
         return []
     # En Postgres un error aborta la transacción del caller (crear solicitud):
     # aislamos la búsqueda en un SAVEPOINT para que un fallo del piloto no rompa nada.
-    pg = _es_pg(db)
-    if pg:
-        try:
-            cursor.execute("SAVEPOINT red_centro_cands")
-        except Exception:
-            return []
+    # El SAVEPOINT va por savepoint_aislado (nunca por cursor.execute: el adaptador
+    # envuelve cada sentencia en su propio savepoint y se llevaba el nuestro por delante).
     try:
-        res = _candidatos_red_impl(db, cursor, codigo, of, solicitante, limite)
-        if pg:
-            cursor.execute("RELEASE SAVEPOINT red_centro_cands")
-        return res
+        with _savepoint_busqueda(db, cursor):
+            return _candidatos_red_impl(db, cursor, codigo, of, solicitante, limite)
     except Exception:
         logger.exception("[RUANA][RED_CENTRO] Fallo buscando candidatos (fail-closed)")
-        if pg:
-            try:
-                cursor.execute("ROLLBACK TO SAVEPOINT red_centro_cands")
-            except Exception:
-                pass
         return []
+
+
+def _savepoint_busqueda(db, cursor):
+    """Contexto que aísla la búsqueda en Postgres; no-op en SQLite."""
+    if not _es_pg(db):
+        from contextlib import nullcontext
+
+        return nullcontext()
+    from core.postgres_compat import savepoint_aislado
+
+    return savepoint_aislado(cursor, "red_centro_cands")
 
 
 def _candidatos_red_impl(db, cursor, codigo, of, solicitante, limite):
