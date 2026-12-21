@@ -139,7 +139,7 @@
   }
 
   /**
-   * Renderizar lista de profesionales del grupo (panel Directorio).
+   * Renderizar lista de profesionales de la provincia (panel Directorio).
    * @param {object} host PrivatePanel
    */
   function renderProfesionales(host) {
@@ -153,7 +153,7 @@
     if (miCp) {
       profesionalesArray = profesionalesArray.filter(function (p) {
         var cp = ((p && (p.codigo_postal || p.zona)) || '').trim();
-        return cp === miCp;
+        return /^\d{5}$/.test(cp) && /^\d{5}$/.test(miCp) && cp.slice(0, 2) === miCp.slice(0, 2);
       });
     }
     var profesionalesDisponibles = profesionalesArray.some(function (p) {

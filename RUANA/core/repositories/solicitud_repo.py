@@ -11,6 +11,14 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
+def _normalizar_provincia(valor: Any) -> str:
+    """No trata una etiqueta genérica de prueba como una provincia real."""
+    texto = str(valor or "").strip()
+    if texto.casefold() in {"provincia", "sin provincia", "n/a", "na", "null", "none", "test"}:
+        return ""
+    return texto
+
+
 def _row_profesional(r: Any) -> Dict[str, Any]:
     if hasattr(r, "keys"):
         data = dict(r)
@@ -63,7 +71,8 @@ class SolicitudRepo:
         cursor.execute(
             """
             SELECT a.grupo_id, a.nombre,
-                   TRIM(COALESCE(NULLIF(TRIM(a.codigo_postal), ''), g.codigo_postal, ''))
+                   TRIM(COALESCE(NULLIF(TRIM(a.codigo_postal), ''), g.codigo_postal, '')),
+                   TRIM(COALESCE(g.provincia, ''))
             FROM aliados a
             LEFT JOIN grupos g ON g.id = a.grupo_id
             WHERE a.codigo = ?
@@ -77,7 +86,28 @@ class SolicitudRepo:
             "grupo_id": row[0],
             "nombre": row[1] or "",
             "codigo_postal": (row[2] or "").strip() if row[2] is not None else "",
+            "provincia": _normalizar_provincia(row[3]) if len(row) > 3 else "",
         }
+
+    def select_grupo_provincia(self, cursor, grupo_id: Any) -> str:
+        cursor.execute(
+            "SELECT TRIM(COALESCE(provincia, '')) FROM grupos WHERE id = ?",
+            (grupo_id,),
+        )
+        row = cursor.fetchone()
+        return _normalizar_provincia(row[0]) if row else ""
+
+    def select_aliado_provincia_nombre(self, cursor, codigo: str) -> Optional[Tuple[str, str]]:
+        cursor.execute(
+            """
+            SELECT TRIM(COALESCE(g.provincia, '')), COALESCE(a.nombre, '')
+            FROM aliados a LEFT JOIN grupos g ON g.id = a.grupo_id
+            WHERE TRIM(CAST(a.codigo AS TEXT)) = TRIM(?)
+            """,
+            (str(codigo or "").strip(),),
+        )
+        row = cursor.fetchone()
+        return (_normalizar_provincia(row[0]), str(row[1] or "")) if row else None
 
     def select_aliado_grupo_id(self, cursor, codigo: str) -> Optional[Any]:
         cursor.execute("SELECT grupo_id FROM aliados WHERE codigo = ?", (codigo,))
@@ -263,6 +293,40 @@ class SolicitudRepo:
             out.append(_row_profesional(r))
         return out
 
+    def select_profesional_provincia_oficio(
+        self, cursor, provincia: str, excluir_codigo: str
+    ) -> List[Dict[str, Any]]:
+        cursor.execute(
+            """
+            SELECT a.codigo, a.nombre, a.oficio, a.codigo_postal, a.grupo_id
+            FROM aliados a
+            JOIN grupos g ON g.id = a.grupo_id
+            WHERE LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
+              AND g.estado = 'activo'
+              AND LOWER(TRIM(COALESCE(a.estado, ''))) = 'activo'
+              AND TRIM(CAST(a.codigo AS TEXT)) != TRIM(?)
+            ORDER BY a.id
+            """,
+            (provincia, excluir_codigo),
+        )
+        return [_row_profesional(r) for r in cursor.fetchall()]
+
+    def listar_codigos_activos_provincia(
+        self, cursor, provincia: str, excluir_codigo: Optional[str] = None
+    ) -> List[str]:
+        sql = """
+            SELECT a.codigo
+            FROM aliados a JOIN grupos g ON g.id = a.grupo_id
+            WHERE LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
+              AND g.estado = 'activo' AND a.estado = 'activo'
+        """
+        params = [provincia]
+        if excluir_codigo:
+            sql += " AND TRIM(CAST(a.codigo AS TEXT)) != TRIM(?)"
+            params.append(excluir_codigo)
+        cursor.execute(sql, tuple(params))
+        return [str(r[0]).strip() for r in cursor.fetchall() if r[0]]
+
     def select_profesional_mismo_cp(
         self, cursor, codigo_postal: str, excluir_codigo: str
     ) -> List[Dict[str, Any]]:
@@ -343,6 +407,79 @@ class SolicitudRepo:
         )
         return cursor.rowcount
 
+    def listar_activas_provincia(
+        self, cursor, codigo: str, provincia: str
+    ) -> List[Dict[str, Any]]:
+        cursor.execute(
+            """
+            SELECT s.id, s.grupo_id, s.solicitante_codigo, s.solicitante_nombre,
+                   s.oficio, s.descripcion, s.estado, s.created_at,
+                   s.asignada_a_codigo, s.asignada_a_nombre, s.destino,
+                   s.proximidad_codigo, s.proximidad_nombre, s.proximidad_cp,
+                   s.proximidad_zona, s.proximidad_estado
+            FROM solicitudes s JOIN grupos g ON g.id = s.grupo_id
+            WHERE s.estado = 'pendiente'
+              AND COALESCE(s.proximidad_estado, '') != 'pendiente_aprobacion'
+              AND TRIM(CAST(s.solicitante_codigo AS TEXT)) != TRIM(?)
+              AND (
+                   TRIM(CAST(s.asignada_a_codigo AS TEXT)) = TRIM(?)
+                   OR (
+                       LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
+                       AND s.destino = 'buscando_ayuda'
+                       AND TRIM(COALESCE(CAST(s.asignada_a_codigo AS TEXT), '')) = ''
+                   )
+              )
+            ORDER BY s.created_at DESC
+            """,
+            (codigo, codigo, provincia),
+        )
+        return [dict(r) for r in cursor.fetchall()]
+
+    def _listar_historial_visible(
+        self, cursor, codigo: str, limite: int, extra_cols: str,
+        provincia: Optional[str] = None, grupo_id: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        if not str(codigo or "").strip():
+            return []
+        # La audiencia no se deduce del estado. Los registros sin destino
+        # explícito y los ya asignados no se comparten con el territorio.
+        alcance = (
+            "LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))"
+            if provincia is not None else "s.grupo_id = ?"
+        )
+        territorio = provincia if provincia is not None else grupo_id
+        cursor.execute(
+            f"""
+            SELECT s.id, s.grupo_id, s.solicitante_codigo, s.solicitante_nombre,
+                   s.oficio, s.descripcion, s.estado, s.created_at,
+                   s.atendido_por_codigo, s.atendido_por_nombre, s.atendido_at{extra_cols}
+            FROM solicitudes s LEFT JOIN grupos g ON g.id = s.grupo_id
+            WHERE s.estado IN ('atendida', 'candidato_pendiente', 'contestada')
+              AND (
+                   TRIM(?) IN (
+                       TRIM(COALESCE(CAST(s.solicitante_codigo AS TEXT), '')),
+                       TRIM(COALESCE(CAST(s.asignada_a_codigo AS TEXT), '')),
+                       TRIM(COALESCE(CAST(s.atendido_por_codigo AS TEXT), ''))
+                   )
+                   OR (
+                       {alcance}
+                       AND s.destino = 'buscando_ayuda'
+                       AND TRIM(COALESCE(CAST(s.asignada_a_codigo AS TEXT), '')) = ''
+                   )
+              )
+            ORDER BY s.created_at DESC LIMIT ?
+            """,
+            (codigo, territorio, limite),
+        )
+        return [dict(r) for r in cursor.fetchall()]
+
+    def listar_historial_provincia(
+        self, cursor, codigo: str, provincia: str, limite: int, extra_cols: str = ""
+    ) -> List[Dict[str, Any]]:
+        return self._listar_historial_visible(
+            cursor, codigo, limite, extra_cols, provincia=provincia
+        )
+
     def listar_activas_grupo_o_asignada(
         self, cursor, codigo: str, grupo_id: Any
     ) -> List[Dict[str, Any]]:
@@ -415,21 +552,11 @@ class SolicitudRepo:
         return [dict(r) for r in cursor.fetchall()]
 
     def listar_historial_grupo(
-        self, cursor, grupo_id: Any, limite: int, extra_cols: str = ""
+        self, cursor, codigo: str, grupo_id: Any, limite: int, extra_cols: str = ""
     ) -> List[Dict[str, Any]]:
-        cursor.execute(
-            f"""
-            SELECT id, grupo_id, solicitante_codigo, solicitante_nombre, oficio, descripcion, estado, created_at,
-                   atendido_por_codigo, atendido_por_nombre, atendido_at{extra_cols}
-            FROM solicitudes
-            WHERE grupo_id = ?
-              AND estado IN ('atendida', 'candidato_pendiente', 'contestada')
-            ORDER BY created_at DESC
-            LIMIT ?
-            """,
-            (grupo_id, limite),
+        return self._listar_historial_visible(
+            cursor, codigo, limite, extra_cols, grupo_id=grupo_id
         )
-        return [dict(r) for r in cursor.fetchall()]
 
     def listar_pendientes_por_cp(
         self, cursor, codigo_postal: str
