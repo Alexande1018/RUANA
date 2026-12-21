@@ -35,7 +35,7 @@ def _crear_grupo_con_aliados(db):
     )
     cursor.execute(
         "INSERT INTO aliados (codigo, nombre, oficio, codigo_postal, grupo_id, estado, score) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        ("E0003", "Otro aliado", "Carpinteria", "28001", grupo_id, "activo", 50),
+        ("E0003", "Otro aliado", "Pintura", "28001", grupo_id, "activo", 50),
     )
     conn.commit()
     conn.close()
@@ -46,6 +46,9 @@ def _setup_candidato_pendiente(db):
     grupo_id = _crear_grupo_con_aliados(db)
     creada = db.crear_solicitud_por_codigo("E0001", "Carpinteria", "Necesito reparar una puerta")
     assert creada.get("status") == "success"
+    # La caducidad de «Conozco a alguien» se prueba sobre una solicitud abierta.
+    # Si existe un carpintero asignado, el tercero no tiene autorización para intervenir.
+    assert creada.get("enrutamiento") == "buscando_ayuda"
     solicitud_id = creada["id"]
     invitador = db.obtener_aliado_por_codigo("E0002")
     codigo_inv = "77777"
