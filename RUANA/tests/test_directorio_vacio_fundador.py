@@ -7,15 +7,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_directorio_vacio_distingue_provincia_del_grupo_de_inicio():
+def test_directorio_vacio_reutiliza_el_mensaje_de_fundador():
     inicio = (ROOT / "web/static/js/aliado-inicio-module.js").read_text(encoding="utf-8")
     directorio = (ROOT / "web/static/js/aliado-directorio-module.js").read_text(encoding="utf-8")
     mensaje = (
-        "Todavía no hay más profesionales en tu provincia. Invita a 2 o 3 profesionales "
+        "Todavía no hay más profesionales en tu grupo. Invita a 2 o 3 profesionales "
         "de confianza de otros oficios: cuantos más seamos, más encargos nos podremos pasar."
     )
-    assert mensaje.replace('tu provincia', 'tu grupo') in inicio
-    assert mensaje in directorio
+    assert mensaje in inicio
+    mensaje_provincial = mensaje.replace('tu grupo', 'tu provincia')
+    assert mensaje_provincial in directorio
     assert "Eres el primero de tu zona" in directorio
     assert "Ampliar mi red" in directorio
     assert "setAttribute('data-action', 'invitar-aliado')" in directorio
@@ -48,7 +49,7 @@ process.stdout.write(JSON.stringify({
     data = json.loads(proc.stdout)
     assert data["vacio"]["invitar"] is True
     assert data["vacio"]["titulo"] == "Eres el primero de tu zona"
-    assert data["vacio"]["mensaje"] == mensaje
+    assert data["vacio"]["mensaje"] == mensaje_provincial
     assert data["espacios"]["invitar"] is True
     assert data["busqueda"]["invitar"] is False
     assert data["busqueda"]["mensaje"] == "Ningún profesional de tu provincia coincide con la búsqueda."

@@ -220,3 +220,24 @@ def test_historial_api_sin_provincia_no_abre_solicitudes_privadas(
     assert _get_solicitudes(client, session_headers("aliado", "LG003"))["historial"] == []
     participante = _get_solicitudes(client, session_headers("aliado", "LG002"))
     assert [s["id"] for s in participante["historial"]] == [privada]
+
+
+@pytest.mark.parametrize("destino", ["profesional_grupo", "buscando_ayuda"])
+def test_solicitud_asignada_no_admite_acciones_de_terceros(sqlite_db, destino):
+    from core.services import solicitud_service
+    conn = sqlite_db._connect()
+    cur = conn.cursor()
+    grupo = _alta_vista_solicitudes(cur, "PRIA", "03014", "Alicante")
+    _alta_vista_solicitudes(cur, "PRIB", "03110", "Alicante")
+    _alta_vista_solicitudes(cur, "PRIC", "03014", "Alicante", grupo)
+    cur.execute(
+        "INSERT INTO solicitudes (grupo_id, solicitante_codigo, solicitante_nombre, oficio, descripcion, "
+        "estado, destino, asignada_a_codigo) VALUES (?, ?, ?, ?, ?, 'pendiente', ?, ?)",
+        (grupo, "PRIA", "Solicitante", "Pintura", "Privada", destino, "PRIB"),
+    )
+    sid = cur.lastrowid
+    conn.commit()
+    conn.close()
+    assert solicitud_service.atender_solicitud_por_id(sqlite_db, sid, "PRIC")["status"] == "error"
+    assert solicitud_service.marcar_solicitud_candidato_pendiente(sqlite_db, sid, "PRIC")["status"] == "error"
+    assert solicitud_service.atender_solicitud_por_id(sqlite_db, sid, "PRIB")["status"] == "success"

@@ -527,26 +527,25 @@ def candidatos_red(
     of = (oficio or "").strip()
     if not codigo or not of:
         return []
-    pg = _es_pg(db)
-    sp = f"red_reg_{cfg.slug}_cands"
-    if pg:
-        try:
-            cursor.execute(f"SAVEPOINT {sp}")
-        except Exception:
-            return []
+    # SAVEPOINT por savepoint_aislado (ver postgres_compat): cursor.execute lo
+    # envolvía en un savepoint por sentencia y el RELEASE posterior fallaba.
     try:
-        res = _candidatos_red_impl(db, cursor, codigo, of, solicitante, limite, cfg)
-        if pg:
-            cursor.execute(f"RELEASE SAVEPOINT {sp}")
-        return res
+        with _savepoint_busqueda(db, cursor, f"red_reg_{cfg.slug}_cands"):
+            return _candidatos_red_impl(db, cursor, codigo, of, solicitante, limite, cfg)
     except Exception:
         logger.exception("[RUANA][RED_REGIONAL] Fallo buscando candidatos (%s)", cfg.slug)
-        if pg:
-            try:
-                cursor.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-            except Exception:
-                pass
         return []
+
+
+def _savepoint_busqueda(db, cursor, prefijo: str):
+    """Contexto que aísla la búsqueda en Postgres; no-op en SQLite."""
+    if not _es_pg(db):
+        from contextlib import nullcontext
+
+        return nullcontext()
+    from core.postgres_compat import savepoint_aislado
+
+    return savepoint_aislado(cursor, prefijo)
 
 
 def _candidatos_red_impl(db, cursor, codigo, of, solicitante, limite, cfg: RedRegional):

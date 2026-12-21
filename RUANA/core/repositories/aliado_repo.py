@@ -12,14 +12,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from core.db_constants import ALIADO_FOTO_PERFIL_COLUMN, SQL_ESTADO_CONTACTO_OCUPADO
 
 
-def _normalizar_provincia(valor: Any) -> str:
-    """Trata etiquetas genéricas de pruebas como provincia no informada."""
-    texto = str(valor or "").strip()
-    if texto.casefold() in {"provincia", "sin provincia", "n/a", "na", "null", "none", "test"}:
-        return ""
-    return texto
-
-
 def _format_nombre_aliado_eliminado(nombre: str) -> str:
     """Etiqueta visible en árbol: conserva el nombre real para el linaje."""
     n = (nombre or "").strip()
@@ -557,28 +549,30 @@ class AliadoRepo:
             (grupo_id,),
         )
         row = cursor.fetchone()
-        return (_normalizar_provincia(row[0]), _normalizar_provincia(row[1])) if row else None
+        return (row[0], row[1]) if row else None
 
-    def listar_directorio_provincia(
+    def listar_directorio_ciudad(
         self,
         cursor,
         select_cols: str,
         codigo_excluir: str,
+        ciudad: str,
         provincia: str,
         estados_ok: Sequence[str],
     ) -> List[Any]:
-        """Lista aliados visibles de todos los grupos territoriales de una provincia."""
+        """Lista aliados visibles de todos los grupos territoriales de una ciudad."""
         cursor.execute(
             f"""
             SELECT {select_cols}
             FROM aliados a
             INNER JOIN grupos g ON g.id = a.grupo_id
             WHERE a.estado IN (?, ?) AND a.codigo != ?
+              AND LOWER(TRIM(COALESCE(g.ciudad, ''))) = LOWER(TRIM(?))
               AND LOWER(TRIM(COALESCE(g.provincia, ''))) = LOWER(TRIM(?))
               AND g.estado = 'activo'
             ORDER BY a.nombre
             """,
-            (estados_ok[0], estados_ok[1], codigo_excluir, provincia),
+            (estados_ok[0], estados_ok[1], codigo_excluir, ciudad, provincia),
         )
         return cursor.fetchall()
 

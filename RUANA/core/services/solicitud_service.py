@@ -392,15 +392,16 @@ def marcar_solicitud_candidato_pendiente(db, solicitud_id: int, codigo_proponent
     with db._lock:
         try:
             conn = db._connect()
+            conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             try:
                 db._migrar_solicitudes_candidato(conn, cursor)
             except Exception:
                 pass
-            row = _repo.select_grupo_estado(cursor, int(solicitud_id))
-            if not row:
+            sol = _repo.select_enrutamiento(cursor, int(solicitud_id))
+            if not sol:
                 return {'status': 'error', 'message': 'Solicitud no encontrada'}
-            grupo_id, estado = row[0], (row[1] or '').strip().lower()
+            grupo_id, estado = sol.get('grupo_id'), (sol.get('estado') or '').strip().lower()
             if estado != 'pendiente':
                 return {
                     'status': 'error',
@@ -416,10 +417,19 @@ def marcar_solicitud_candidato_pendiente(db, solicitud_id: int, codigo_proponent
                 if provincia_solicitud
                 else aliado_solicitante[0] == grupo_id
             )
-            if not misma_zona:
+            codigo = codigo_proponente.strip()
+            asignada = (sol.get("asignada_a_codigo") or "").strip()
+            es_solicitante = codigo == (sol.get("solicitante_codigo") or "").strip()
+            es_asignado = bool(asignada) and codigo == asignada
+            abierta = (
+                not asignada and misma_zona
+                and sol.get("destino") == DESTINO_BUSCANDO_AYUDA
+                and sol.get("proximidad_estado") != PROXIMIDAD_PENDIENTE
+            )
+            if not (es_solicitante or es_asignado or abierta):
                 return {
                     'status': 'error',
-                    'message': 'Solo un aliado de la misma provincia puede proponer candidato',
+                    'message': 'No puedes proponer un candidato para esta solicitud',
                 }
             nombre = r2[1] or ''
             rowcount = _repo.update_candidato_pendiente(
@@ -993,8 +1003,11 @@ def atender_solicitud_por_id(db, solicitud_id: int, codigo: str) -> Dict[str, An
             es_asignado = asignada == codigo.strip()
             if not misma_zona and not es_asignado:
                 return {'status': 'error', 'message': 'Solo el profesional asignado o un aliado de la misma provincia puede atender'}
-            if asignada and not es_asignado and (sol.get("destino") or "") != DESTINO_BUSCANDO_AYUDA:
-                return {'status': 'error', 'message': 'Esta solicitud ya está asignada a otro profesional'}
+            if not es_asignado and (
+                asignada or sol.get("destino") != DESTINO_BUSCANDO_AYUDA
+                or sol.get("proximidad_estado") == PROXIMIDAD_PENDIENTE
+            ):
+                return {'status': 'error', 'message': 'Esta solicitud no está abierta a otros profesionales'}
             nombre_atendido = r2[1] or ''
             rowcount = _repo.update_atendida(
                 cursor, solicitud_id, codigo.strip(), nombre_atendido
