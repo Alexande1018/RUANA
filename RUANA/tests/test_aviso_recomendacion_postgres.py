@@ -47,7 +47,9 @@ def test_migracion_aviso_y_permisos_en_postgres():
                     (102,'10002',8,'activo','03110'),
                     (103,'10003',9,'activo','46001'),
                     (104,'10004',8,'activo','03005'),
-                    (105,'10005',8,'activo','45001');
+                    (105,'10005',8,'activo','45001'),
+                    (106,'10006',9,'activo','03001'),
+                    (107,'10007',8,'activo','03abc');
                 INSERT INTO ruana_soporte_conversaciones
                     (aliado_codigo,categoria,estado,tipo)
                     VALUES ('10002','aviso','respondido','aviso');
@@ -77,6 +79,8 @@ def test_migracion_aviso_y_permisos_en_postgres():
     assert send(["10002"], True)["destinatarios"] == 1
     assert send(["10002", "10003"]).get("http") == 400
     assert send(["10005"]).get("http") == 400
+    assert send(["10006"]).get("http") == 400
+    assert send(["10007"]).get("http") == 400
     result = send(["10002", "10004"])
     assert result.get("status") == "success", result
     assert result["creadas"] == result["reutilizadas"] == 1
@@ -91,6 +95,8 @@ def test_migracion_aviso_y_permisos_en_postgres():
         assert servicio.acciones_visibles(cur, 1, "10002") == {2: {"tipo": "contactar_aliado", "ficha_id": 101}}
         assert servicio.acciones_visibles(cur, conv, "10004") == {3: {"tipo": "contactar_aliado", "ficha_id": 101}}
         assert servicio.acciones_visibles(cur, 1, "10004") == {}
+        cur.execute("UPDATE aliados SET codigo_postal = ? WHERE codigo = ?", ("03abc", "10002"))
+        assert servicio.acciones_visibles(cur, 1, "10002") == {}
         cur.execute("UPDATE aliados SET codigo_postal = ? WHERE codigo = ?", ("45001", "10002"))
         assert servicio.acciones_visibles(cur, 1, "10002") == {}
         cur.execute("UPDATE aliados SET estado = ? WHERE codigo = ?", ("suspendido", "10001"))

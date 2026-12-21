@@ -876,7 +876,7 @@ def obtener_aliado_codigo(codigo):
         # Obtener solicitudes del grupo si tiene c?digo postal
         solicitudes = []
         if aliado.get('codigo_postal'):
-            solicitudes = db.obtener_solicitudes_grupo(aliado['codigo_postal'])
+            solicitudes = db.obtener_solicitudes_operativas(codigo)
         
         aliado_dict = dict(aliado)
         aliado_dict['estado_ruana'] = db.score_a_estado(aliado.get('score'))

@@ -139,7 +139,7 @@
   }
 
   /**
-   * Renderizar lista de profesionales del grupo (panel Directorio).
+   * Renderizar lista de profesionales de la provincia (panel Directorio).
    * @param {object} host PrivatePanel
    */
   function profesionalesContactables(host) {

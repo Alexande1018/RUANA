@@ -325,9 +325,13 @@ def _registrar_evento(cursor, admin_codigo: str, filtro: Dict[str, Any], n: int,
     )
 
 
+def _cp_real(valor):
+    return isinstance(valor, str) and re.fullmatch(r"[0-9]{5}", valor.strip()) is not None
+
+
 def _recomendacion_destino_valida(cursor, ficha_id, codigo):
     cursor.execute(
-        """SELECT 1 FROM aliados as origen JOIN aliados as destino
+        """SELECT origen.codigo_postal, destino.codigo_postal FROM aliados as origen JOIN aliados as destino
              ON destino.grupo_id = origen.grupo_id
            WHERE origen.id = ? AND destino.codigo = ?
              AND origen.id != destino.id AND origen.grupo_id > 0
@@ -337,12 +341,13 @@ def _recomendacion_destino_valida(cursor, ficha_id, codigo):
              AND LOWER(TRIM(COALESCE(destino.estado,''))) = 'activo'""",
         (ficha_id, codigo),
     )
-    return cursor.fetchone() is not None
+    fila = cursor.fetchone()
+    return fila is not None and _cp_real(fila[0]) and _cp_real(fila[1])
 
 
 def acciones_visibles(cursor, conversacion_id, codigo):
     cursor.execute(
-        """SELECT m.id AS mensaje_id, p.id AS ficha_id
+        """SELECT m.id AS mensaje_id, p.id AS ficha_id, a.codigo_postal, p.codigo_postal
            FROM ruana_soporte_mensajes m
            JOIN ruana_soporte_conversaciones c ON c.id=m.conversacion_id
            JOIN aliados a ON a.codigo=c.aliado_codigo
@@ -357,7 +362,7 @@ def acciones_visibles(cursor, conversacion_id, codigo):
         (conversacion_id, codigo),
     )
     return {row[0]: {"tipo":"contactar_aliado","ficha_id":row[1]}
-            for row in cursor.fetchall()}
+            for row in cursor.fetchall() if _cp_real(row[2]) and _cp_real(row[3])}
 
 
 def difundir(db, admin_codigo: str, data: Dict[str, Any]) -> Dict[str, Any]:

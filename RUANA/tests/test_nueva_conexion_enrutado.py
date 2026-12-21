@@ -256,10 +256,12 @@ def test_oficio_ausente_con_profesional_cercano_requiere_aprobacion(sqlite_db):
     assert "solicitud_nueva" not in _tipos(sqlite_db, "92002")
 
 
-def test_pedir_recomendacion_al_grupo_tras_cercano(sqlite_db):
+def test_pedir_recomendacion_abierta_a_la_provincia_tras_cercano(sqlite_db):
     _crear(sqlite_db, "92101", oficio="Electricidad", cp="03001")
     _crear(sqlite_db, "92102", oficio="Cerrajería", cp="03001")
     _crear(sqlite_db, "92103", oficio="Fontanería y fontanería-gas", cp="03003")
+
+    _crear(sqlite_db, "92104", oficio="Cerrajería", cp="46001")
 
     creada = solicitud_service.crear_solicitud_por_codigo(
         sqlite_db, "92101", "Fontanería", "Fuga en baño"
@@ -271,8 +273,11 @@ def test_pedir_recomendacion_al_grupo_tras_cercano(sqlite_db):
     assert "recomendar a alguien que entre al grupo" in (pedida.get("mensaje") or "")
 
     assert sid in _ids_entrantes(sqlite_db, "92102")
-    assert sid not in _ids_entrantes(sqlite_db, "92103")
+    assert sid in _ids_entrantes(sqlite_db, "92103")
+    assert sid not in _ids_entrantes(sqlite_db, "92104")
     assert "solicitud_buscando_ayuda" in _tipos(sqlite_db, "92102")
+    assert "solicitud_buscando_ayuda" in _tipos(sqlite_db, "92103")
+    assert "solicitud_buscando_ayuda" not in _tipos(sqlite_db, "92104")
     assert "proximidad_solicitud" not in _tipos(sqlite_db, "92103")
 
 

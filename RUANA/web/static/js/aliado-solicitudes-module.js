@@ -123,7 +123,7 @@
     var zona = zonaRecomendado(solicitud);
     var meta = [oficio, zona].filter(Boolean).join(' · ');
     var msg = (solicitud && solicitud.mensaje_solicitante) ||
-      ('No hay este oficio en tu grupo. Te recomendamos a ' + nombre +
+      ('No hay este oficio en tu provincia. Te recomendamos a ' + nombre +
         ', el más cercano a tu código postal.');
     card.innerHTML =
       '<p class="recomendacion-kicker">Cercano a tu código postal</p>' +
@@ -132,7 +132,7 @@
       (meta ? '<p class="recomendacion-meta">' + escapeHtmlSafe(host, meta) + '</p>' : '') +
       '<div class="recomendacion-actions solicitud-actions">' +
         '<button type="button" class="btn-aceptar-proximidad" data-id="' + ((solicitud && solicitud.id) || 0) + '">Aceptar a ' + escapeHtmlSafe(host, nombre) + '</button>' +
-        '<button type="button" class="btn-pedir-recomendacion" data-id="' + ((solicitud && solicitud.id) || 0) + '">Pedir al grupo que recomienden a alguien</button>' +
+        '<button type="button" class="btn-pedir-recomendacion" data-id="' + ((solicitud && solicitud.id) || 0) + '">Pedir a los aliados de tu provincia que recomienden a alguien</button>' +
         '<button type="button" class="btn-invitar-cercano" data-id="' + ((solicitud && solicitud.id) || 0) + '">Invita a alguien que conozcas más cerca de tu CP</button>' +
       '</div>';
     container.appendChild(card);
@@ -409,7 +409,7 @@
     if (!host.solicitudesHistorialList) return;
     host.solicitudesHistorialList.innerHTML = '';
     if (historial.length === 0) {
-      host.solicitudesHistorialList.innerHTML = '<p class="solicitudes-empty">Aún no hay solicitudes cerradas o con candidato en el grupo</p>';
+      host.solicitudesHistorialList.innerHTML = '<p class="solicitudes-empty">Aún no hay solicitudes cerradas o con candidato en tu provincia</p>';
       return;
     }
     historial.forEach(function (solicitud) {
@@ -418,7 +418,7 @@
   }
 
   /**
-   * Renderizar solicitudes del grupo: entrantes, propias e historial.
+   * Renderizar solicitudes de la provincia: entrantes, propias e historial.
    * @param {object} host PrivatePanel
    */
   function renderSolicitudes(host) {

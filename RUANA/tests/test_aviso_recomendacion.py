@@ -13,7 +13,7 @@ def test_aviso_recomendado_solo_llega_a_aliados_del_mismo_grupo():
     CREATE TABLE ruana_soporte_mensajes(id INTEGER PRIMARY KEY,conversacion_id INT, emisor_tipo TEXT,emisor_codigo TEXT,mensaje TEXT,leido_por_aliado INT,leido_por_admin INT);
     CREATE TABLE notificaciones_aliado(aliado_codigo TEXT,tipo TEXT,titulo TEXT,mensaje TEXT,metadata TEXT,leida INT);
     CREATE TABLE eventos_sistema(id INTEGER PRIMARY KEY,tipo TEXT,descripcion TEXT,actor_tipo TEXT,actor_codigo TEXT,metadata TEXT,creado_en TEXT DEFAULT CURRENT_TIMESTAMP);
-    INSERT INTO aliados VALUES(1,'10001',8,'activo','03001'),(2,'10002',8,'activo','03110'),(3,'10003',9,'activo','46001'),(4,'10004',8,'activo','03005'),(5,'10005',8,'activo','45001');
+    INSERT INTO aliados VALUES(1,'10001',8,'activo','03001'),(2,'10002',8,'activo','03110'),(3,'10003',9,'activo','46001'),(4,'10004',8,'activo','03005'),(5,'10005',8,'activo','45001'),(6,'10006',9,'activo','03001'),(7,'10007',8,'activo','03abc');
     INSERT INTO ruana_soporte_conversaciones(id,aliado_codigo,categoria,estado,tipo) VALUES(5,'10002','aviso','respondido','aviso');
     INSERT INTO ruana_soporte_mensajes(conversacion_id,emisor_tipo,mensaje) VALUES (5,'admin','Aviso previo');
     ALTER TABLE ruana_soporte_mensajes ADD COLUMN recomendacion_ficha_id BIGINT;
@@ -31,6 +31,8 @@ def test_aviso_recomendado_solo_llega_a_aliados_del_mismo_grupo():
     assert send(['10002'],True)['destinatarios']==1 and rows()==1
     assert send(['10002','10003']).get('http')==400 and rows()==1
     assert send(['10005']).get('http')==400 and rows()==1
+    assert send(['10006']).get('http')==400 and rows()==1
+    assert send(['10007']).get('http')==400 and rows()==1
     r=send(['10002','10004'])
     assert r.get('status')=='success' and rows()==3
     c2=conn.execute("SELECT id FROM ruana_soporte_conversaciones WHERE aliado_codigo='10004'").fetchone()[0]
@@ -39,6 +41,9 @@ def test_aviso_recomendado_solo_llega_a_aliados_del_mismo_grupo():
     assert acciones_visibles(conn.cursor(),5,'10004')=={}
     assert acciones_visibles(conn.cursor(),5,'10003')=={}
     assert send(['10002']).get('http')==429 and rows()==3
+    conn.execute("UPDATE aliados SET codigo_postal='03abc' WHERE codigo='10002'")
+    assert acciones_visibles(conn.cursor(),5,'10002')=={}
+    conn.execute("UPDATE aliados SET codigo_postal='03110' WHERE codigo='10002'")
     conn.execute("UPDATE aliados SET grupo_id=9 WHERE codigo='10002'")
     assert acciones_visibles(conn.cursor(),5,'10002')=={}
     assert len(acciones_visibles(conn.cursor(),c2,'10004'))==1
