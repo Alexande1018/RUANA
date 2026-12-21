@@ -342,7 +342,7 @@ def _recomendacion_destino_valida(cursor, ficha_id, codigo):
 
 def acciones_visibles(cursor, conversacion_id, codigo):
     cursor.execute(
-        """SELECT m.id, p.id
+        """SELECT m.id AS mensaje_id, p.id AS ficha_id
            FROM ruana_soporte_mensajes m
            JOIN ruana_soporte_conversaciones c ON c.id=m.conversacion_id
            JOIN aliados a ON a.codigo=c.aliado_codigo
@@ -356,8 +356,8 @@ def acciones_visibles(cursor, conversacion_id, codigo):
              AND LOWER(TRIM(COALESCE(p.estado,'')))='activo'""",
         (conversacion_id, codigo),
     )
-    return {msg_id: {"tipo":"contactar_aliado","ficha_id":ficha_id}
-            for msg_id, ficha_id in cursor.fetchall()}
+    return {row[0]: {"tipo":"contactar_aliado","ficha_id":row[1]}
+            for row in cursor.fetchall()}
 
 
 def difundir(db, admin_codigo: str, data: Dict[str, Any]) -> Dict[str, Any]:
