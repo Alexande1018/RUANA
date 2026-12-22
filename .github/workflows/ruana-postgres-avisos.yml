@@ -1,0 +1,48 @@
+name: RUANA PostgreSQL avisos
+
+on:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - '.github/workflows/ruana-postgres-avisos.yml'
+      - 'RUANA/core/services/difusion_soporte_service.py'
+      - 'RUANA/core/services/schema_service.py'
+      - 'RUANA/core/postgres_compat.py'
+      - 'RUANA/tests/test_aviso_recomendacion_postgres.py'
+      - 'supabase/migrations/**'
+
+permissions:
+  contents: read
+
+jobs:
+  avisos-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ruana_qa
+          POSTGRES_PASSWORD: ruana_qa
+          POSTGRES_DB: ruana_qa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ruana_qa -d ruana_qa"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CI: "true"
+      FLASK_SECRET_KEY: ruana_qa_secret_key
+      DATABASE_URL: ""
+      SUPABASE_URL: ""
+      SUPABASE_SERVICE_ROLE_KEY: ""
+      RUANA_PG_AVISO_TEST: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r RUANA/web/requirements-dev.txt
+      - run: python -m pytest RUANA/tests/test_aviso_recomendacion_postgres.py -q

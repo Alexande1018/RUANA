@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from core.repositories.chat_repo import ChatRepo
 from core.services import activacion_soporte_service
+from core.services.difusion_soporte_service import acciones_visibles
 
 _repo = ChatRepo()
 
@@ -28,7 +29,17 @@ def listar_mensajes_soporte_aliado(db, conversacion_id: int, aliado_codigo: str)
             cursor = conn.cursor()
             if not _repo.conversacion_soporte_visible_aliado(cursor, conversacion_id, codigo):
                 return []
-            return [dict(r) for r in _repo.listar_mensajes_soporte(cursor, conversacion_id)]
+            mensajes = [dict(r) for r in _repo.listar_mensajes_soporte(cursor, conversacion_id)]
+            try:
+                acciones = acciones_visibles(cursor, conversacion_id, codigo)
+            except Exception:
+                # Si el metadato no está disponible, los avisos conservan su texto.
+                acciones = {}
+            for mensaje in mensajes:
+                accion = acciones.get(mensaje.get("id"))
+                if accion is not None:
+                    mensaje["accion"] = accion
+            return mensajes
         except Exception:
             return []
         finally:

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -257,14 +258,14 @@ def _crear_conversacion_aviso(cursor, codigo: str, preview: str) -> int:
     return int(cursor.lastrowid)
 
 
-def _anadir_mensaje_aviso(cursor, conv_id: int, admin_codigo: str, texto: str, preview: str) -> None:
+def _anadir_mensaje_aviso(cursor, conv_id: int, admin_codigo: str, texto: str, preview: str, ficha_id: Optional[int] = None) -> None:
     cursor.execute(
         """
         INSERT INTO ruana_soporte_mensajes
-            (conversacion_id, emisor_tipo, emisor_codigo, mensaje, leido_por_aliado, leido_por_admin)
-        VALUES (?, 'admin', ?, ?, 0, 1)
+            (conversacion_id, emisor_tipo, emisor_codigo, mensaje, leido_por_aliado, leido_por_admin, recomendacion_ficha_id)
+        VALUES (?, 'admin', ?, ?, 0, 1, ?)
         """,
-        (int(conv_id), admin_codigo, texto),
+        (int(conv_id), admin_codigo, texto, ficha_id),
     )
     cursor.execute(
         """
@@ -324,11 +325,61 @@ def _registrar_evento(cursor, admin_codigo: str, filtro: Dict[str, Any], n: int,
     )
 
 
+def _cp_real(valor):
+    return isinstance(valor, str) and re.fullmatch(r"[0-9]{5}", valor.strip()) is not None
+
+
+def _recomendacion_destino_valida(cursor, ficha_id, codigo):
+    cursor.execute(
+        """SELECT origen.codigo_postal AS cp_origen, destino.codigo_postal AS cp_destino
+           FROM aliados as origen JOIN aliados as destino
+             ON destino.grupo_id = origen.grupo_id
+           WHERE origen.id = ? AND destino.codigo = ?
+             AND origen.id != destino.id AND origen.grupo_id > 0
+             AND LENGTH(TRIM(origen.codigo_postal)) = 5 AND LENGTH(TRIM(destino.codigo_postal)) = 5
+             AND SUBSTR(TRIM(origen.codigo_postal),1,2) = SUBSTR(TRIM(destino.codigo_postal),1,2)
+             AND LOWER(TRIM(COALESCE(origen.estado,''))) = 'activo'
+             AND LOWER(TRIM(COALESCE(destino.estado,''))) = 'activo'""",
+        (ficha_id, codigo),
+    )
+    fila = cursor.fetchone()
+    return fila is not None and _cp_real(fila[0]) and _cp_real(fila[1])
+
+
+def acciones_visibles(cursor, conversacion_id, codigo):
+    cursor.execute(
+        """SELECT m.id AS mensaje_id, p.id AS ficha_id,
+                  a.codigo_postal AS cp_destino, p.codigo_postal AS cp_origen
+           FROM ruana_soporte_mensajes m
+           JOIN ruana_soporte_conversaciones c ON c.id=m.conversacion_id
+           JOIN aliados a ON a.codigo=c.aliado_codigo
+           JOIN aliados p ON p.id=m.recomendacion_ficha_id
+           WHERE c.id=? AND c.aliado_codigo=? AND COALESCE(c.eliminada_por_aliado,0)=0
+             AND c.categoria='aviso' AND c.tipo='aviso' AND m.emisor_tipo='admin'
+             AND a.id<>p.id AND a.grupo_id>0 AND a.grupo_id=p.grupo_id
+             AND LENGTH(TRIM(a.codigo_postal)) = 5 AND LENGTH(TRIM(p.codigo_postal)) = 5
+             AND SUBSTR(TRIM(a.codigo_postal),1,2) = SUBSTR(TRIM(p.codigo_postal),1,2)
+             AND LOWER(TRIM(COALESCE(a.estado,'')))='activo'
+             AND LOWER(TRIM(COALESCE(p.estado,'')))='activo'""",
+        (conversacion_id, codigo),
+    )
+    return {row[0]: {"tipo":"contactar_aliado","ficha_id":row[1]}
+            for row in cursor.fetchall() if _cp_real(row[2]) and _cp_real(row[3])}
+
+
 def difundir(db, admin_codigo: str, data: Dict[str, Any]) -> Dict[str, Any]:
     """Previsualiza o envía un aviso. dry_run no escribe ni consume la cuota horaria."""
     parsed = _validar_entrada(data or {})
     if parsed.get("status") != "ok":
         return parsed
+    recomendacion_codigo = data.get("recomendacion_codigo")
+    if "recomendacion_codigo" in data and (
+        not isinstance(recomendacion_codigo, str)
+        or not re.fullmatch(r"[A-Za-z0-9._-]{1,32}", recomendacion_codigo)
+        or parsed["filtro"]["tipo"] != "codigos"
+    ):
+        return {"status": "error", "http": 400,
+                "message": "Elige un código de aliado recomendado y destinatarios concretos."}
     texto = parsed["texto"]
     filtro = parsed["filtro"]
     dry_run = parsed["dry_run"]
@@ -343,6 +394,16 @@ def difundir(db, admin_codigo: str, data: Dict[str, Any]) -> Dict[str, Any]:
                 conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             dest, omitidos = _listar_destinatarios(cursor, filtro)
+            ficha_id = None
+            if recomendacion_codigo is not None:
+                cursor.execute("SELECT id FROM aliados WHERE codigo = ?", (recomendacion_codigo,))
+                ficha = cursor.fetchone()
+                if not ficha or not dest or omitidos or not all(
+                    _recomendacion_destino_valida(cursor, ficha[0], codigo) for codigo in dest
+                ):
+                    return {"status": "error", "http": 400,
+                            "message": "La recomendación solo puede ir a otros aliados activos del mismo grupo."}
+                ficha_id = int(ficha[0])
             base = {
                 "status": "success",
                 "dry_run": dry_run,
@@ -387,7 +448,7 @@ def difundir(db, admin_codigo: str, data: Dict[str, Any]) -> Dict[str, Any]:
                 else:
                     conv_id = _crear_conversacion_aviso(cursor, codigo, preview)
                     creadas += 1
-                _anadir_mensaje_aviso(cursor, conv_id, admin_code, texto, preview)
+                _anadir_mensaje_aviso(cursor, conv_id, admin_code, texto, preview, ficha_id)
             _registrar_evento(cursor, admin_code, filtro, len(dest), excerpt, creadas, reutilizadas)
             conn.commit()
             return {**base, "creadas": creadas, "reutilizadas": reutilizadas}

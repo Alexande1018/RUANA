@@ -205,6 +205,33 @@
     else abrirCentroComunicacion(host);
   }
 
+  // Prototype. The server must issue the action only for active allies in the same actual group.
+  function appendRecommendationButton(host, message, row) {
+    var a = message && message.accion;
+    if (!row || message.emisor_tipo !== 'admin' || !a ||
+        a.tipo !== 'contactar_aliado' ||
+        !Number.isSafeInteger(a.ficha_id) || a.ficha_id <= 0 ||
+        soporteEnModoToken(host) ||
+        typeof host.mostrarAvisoPrevioContacto !== 'function') return;
+    var directorio = global.RuanaAliadoModules && global.RuanaAliadoModules.directorio;
+    if (!directorio || typeof directorio.resolverFichaRecomendada !== 'function' ||
+        !directorio.resolverFichaRecomendada(host, a.ficha_id)) return;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ruana-help-recommendation';
+    button.textContent = 'Contactar';
+    button.addEventListener('click', function () {
+      var ficha = directorio.resolverFichaRecomendada(host, a.ficha_id);
+      if (ficha) {
+        cerrarCentroComunicacion();
+        host.mostrarAvisoPrevioContacto(ficha);
+      } else {
+        button.disabled = true;
+      }
+    });
+    row.appendChild(button);
+  }
+
   function renderMensajesCentroComunicacion(host) {
     if (!host) return;
     var box = document.getElementById('ruana-help-messages');
@@ -244,6 +271,8 @@
         '<span class="ruana-help-meta">' + (fromEquipo ? 'Equipo RUANA' : 'Tú') + ' · ' + fecha + '</span>' +
       '</div>';
     }).join('');
+    var rows = box.querySelectorAll('.ruana-help-message');
+    mensajes.forEach(function (message, index) { appendRecommendationButton(host, message, rows[index]); });
     box.scrollTop = box.scrollHeight;
     pintarActivacion(host, conv, mensajes);
   }
