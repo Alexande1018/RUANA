@@ -21,6 +21,8 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
+from core.db_timeouts import parametros_conexion, pool_timeout_s, sql_limites_transaccion
+
 logger = logging.getLogger(__name__)
 
 _pools: dict[str, ConnectionPool] = {}
@@ -295,6 +297,12 @@ def savepoint_aislado(cursor, prefijo: str = "ruana_sp"):
             logger.warning("No se pudo liberar el savepoint %s", nombre, exc_info=True)
 
 
+def _sin_transaccion(raw: Any) -> bool:
+    """True si la próxima sentencia abrirá una transacción nueva (estado IDLE)."""
+    estado = getattr(getattr(raw, "info", None), "transaction_status", None)
+    return estado is not None and int(estado) == 0
+
+
 class PostgresCompatCursor:
     def __init__(self, conn: "PostgresCompatConnection"):
         self.conn = conn
@@ -313,7 +321,19 @@ class PostgresCompatCursor:
         raw = getattr(self.conn, "_conn", None)
         if raw is None:
             return
+        if _sin_transaccion(raw):
+            # Mismo viaje que el SAVEPOINT: los límites no añaden latencia.
+            limites = sql_limites_transaccion()
+            if limites:
+                sql = f"{limites}; {sql}"
         raw.execute(sql)
+
+    def _asegurar_limites(self) -> None:
+        """Para las consultas que no pasan por el SAVEPOINT por sentencia."""
+        raw = getattr(self.conn, "_conn", None)
+        limites = sql_limites_transaccion()
+        if limites and _sin_transaccion(raw):
+            raw.execute(limites)
 
     def _begin_statement_savepoint(self) -> Optional[str]:
         """Aísla cada sentencia: en SQLite un error no aborta la transacción."""
@@ -346,6 +366,7 @@ class PostgresCompatCursor:
         pragma_match = re.match(r"\s*PRAGMA\s+table_info\(([^)]+)\)", sql, flags=re.IGNORECASE)
         if pragma_match:
             table = pragma_match.group(1).strip("'\"")
+            self._asegurar_limites()
             self._cursor.execute(
                 """
                 select ordinal_position - 1 as cid,
@@ -422,6 +443,7 @@ class PostgresCompatCursor:
             self._synthetic_rows = []
             self.description = [("name",)] if select_what == "name" else [("exists_flag",)]
             return True
+        self._asegurar_limites()
         if obj_type == "index":
             self._cursor.execute(
                 """
@@ -537,7 +559,8 @@ def get_connection_pool(
                 conninfo=database_url,
                 min_size=min_size,
                 max_size=max_size,
-                kwargs={"row_factory": dict_row, "prepare_threshold": None},
+                kwargs={"row_factory": dict_row, "prepare_threshold": None, **parametros_conexion()},
+                timeout=pool_timeout_s(),
                 open=True,
                 check=_check_con_ttl,
                 max_lifetime=_POOL_MAX_LIFETIME_S,
@@ -561,7 +584,12 @@ class PostgresCompatConnection:
         if raw_conn is not None:
             self._conn = raw_conn
         elif database_url is not None:
-            self._conn = psycopg.connect(database_url, row_factory=dict_row, prepare_threshold=None)
+            self._conn = psycopg.connect(
+                database_url,
+                row_factory=dict_row,
+                prepare_threshold=None,
+                **parametros_conexion(),
+            )
             self._pool = None
         else:
             raise ValueError("database_url o raw_conn requerido")

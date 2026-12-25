@@ -23,6 +23,9 @@ HOT_PATHS = frozenset({
     "/api/stats",
 })
 
+# Peticiones que tardan más que esto quedan en el log, para saber qué ruta se atasca.
+SLOW_REQUEST_MS = 10000.0
+
 
 def normalize_path(path: str) -> str:
     raw = (path or "").strip() or "/"
@@ -46,9 +49,19 @@ def register_request_timing(app: Flask) -> None:
         if start is None:
             return response
         path = request.path or ""
+        dur_ms = (time.perf_counter() - start) * 1000.0
+        if dur_ms >= SLOW_REQUEST_MS:
+            # La plantilla de la ruta, no el path: hay rutas con tokens en la URL.
+            regla = getattr(request.url_rule, "rule", "(sin ruta)")
+            logger.warning(
+                "ruana.slow_request ruta=%s metodo=%s status=%s dur_ms=%.0f",
+                regla,
+                request.method,
+                response.status_code,
+                dur_ms,
+            )
         if not is_hot_path(path):
             return response
-        dur_ms = (time.perf_counter() - start) * 1000.0
         response.headers["Server-Timing"] = f"app;dur={dur_ms:.1f}"
         logger.info(
             "ruana.timing path=%s status=%s dur_ms=%.1f",
