@@ -216,7 +216,11 @@ def _log(event: str, level: int = logging.INFO, **extra: Any) -> None:
 def _default_connect(database_url: str):
     import psycopg
 
-    return psycopg.connect(database_url, autocommit=False, prepare_threshold=None)
+    from core.db_timeouts import parametros_conexion
+
+    return psycopg.connect(
+        database_url, autocommit=False, prepare_threshold=None, **parametros_conexion()
+    )
 
 
 def run_with_schema_lock(
